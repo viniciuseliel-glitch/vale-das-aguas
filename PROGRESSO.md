@@ -10,6 +10,7 @@ Formato: `- [ ] (área) tarefa — como saber que ficou pronto`. `[x]` feito, co
 - [x] (cidades) crescimento, eras, apagão, alagamento, 10 missões e metas infinitas — `tests/jogador.mjs`
 - [x] (graficos) voxels com textura e relevo, água com correnteza, dia e noite, chuva, prédios — 14 ms por quadro na alta (RX 580, 1440×860)
 - [x] (interface) ferramentas, painéis, gráficos, celular 375×812 — barragem, turbina, linha e vertedouro feitos com cliques no navegador
+- [x] (interface) publicado no GitHub Pages em 2026-12-25 — https://viniciuseliel-glitch.github.io/vale-das-aguas/ responde 200
 
 ## Pendente
 - [ ] (interface) testar em um celular de verdade — 30 fps ou mais na qualidade média, toque confortável

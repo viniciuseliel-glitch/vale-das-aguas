@@ -9,6 +9,10 @@ Quem coordena é o agente `represa-planejador` (`.claude/agents/represa-planejad
 - Testes: `node tests/sim.test.mjs` (grupos em paralelo, ~15 s) e `node tests/jogador.mjs 36` (jogador simulado, ~40 s).
 - Gerar `jogar.html` de novo depois de qualquer mudança: `node tools/empacotar.mjs`.
 
+## Publicação
+- Site: https://viniciuseliel-glitch.github.io/vale-das-aguas/ (repositório público `viniciuseliel-glitch/vale-das-aguas`, Pages na raiz da `main`).
+- Atualizar: testes, `node tools/empacotar.mjs`, commit e push, só quando o usuário pedir. O repositório é público: nada pessoal nos arquivos, e commits com o e-mail noreply do GitHub.
+
 ## Decisões fixas
 - three.js **0.160** copiado em `vendor/`. Sem outras dependências no jogo; esbuild só para empacotar.
 - `js/sim/*` e `js/dados.js` **não importam three.js** e rodam em Node.
