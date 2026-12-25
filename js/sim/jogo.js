@@ -1,13 +1,14 @@
 // Estado e regras do jogo. Não importa three.js: roda igual no navegador e nos testes em Node.
-import { Mundo, NX, NZ, idx, prng, hash2, T } from './mundo.js';
-import { Agua, DT } from './agua.js';
+import { Mundo, NX, NZ, idx, prng, hash2, T, LOTE, PASSO_LOTE } from './mundo.js';
+import { Agua, DT, SEM_TETO } from './agua.js';
 import * as D from '../dados.js';
 
 const N = NX * NZ;
 const dentro = (x, z) => x >= 0 && z >= 0 && x < NX && z < NZ;
 const lim = (v, a, b) => Math.max(a, Math.min(b, v));
 const MAT_POR_ID = Object.fromEntries(Object.entries(D.MATERIAIS).map(([k, m]) => [m.id, k]));
-const EROSAO = [0, D.MATERIAIS.terra.erosao, D.MATERIAIS.rocha.erosao, 0, 1.2];
+const EROSAO = [0, D.MATERIAIS.terra.erosao, D.MATERIAIS.rocha.erosao, 0, 1.2], MAT_BLOCO = [0, 1, 2, 3, 1];
+const NATURAL = { [T.GRAMA]: 1, [T.TERRA]: 1, [T.ROCHA]: 2, [T.AREIA]: 8, [T.ASFALTO]: 2, [T.CALCADA]: 2, [T.SECO]: 1 };
 export const CHUNK = 16;
 
 export class Jogo {
@@ -20,6 +21,9 @@ export class Jogo {
     this.dono = new Uint8Array(N);    // id da barragem + 1
     this.ocup = new Uint8Array(N);    // 1 equipamento · 2 prédio
     this.er = new Float32Array(N);
+    this.vox = new Map();             // coluna -> Map(y -> bloco): blocos colocados; os com y >= h estão soltos no ar
+    this.mudou = new Set(); this.voxMudou = new Set(); this.mortasNovas = [];  // para a rede
+    this.jogadores = {}; this.mochilas = {}; this.blocosPostos = 0;
     this.morta = new Uint8Array(this.mundo.arvores.length);
     this.arvoreEm = new Map(this.mundo.arvores.map((a, k) => [a.i, k]));
     this.agua = new Agua(this.h);
@@ -31,6 +35,7 @@ export class Jogo {
     this.dinheiro = D.DINHEIRO_INICIAL;
     this.nivel = 1; this.missao = 0; this.meta = null; this.metasFeitas = 0;
     this.barragens = []; this.turbinas = []; this.comportas = []; this.renovaveis = []; this.linhas = [];
+    this.adufas = []; this.sirenes = []; this.tuneis = []; this.adufaEm = new Map(); // comportas avulsas, sirenes e túneis em obra
     this.prox = 1;
     this.anoFator = 1; this.cheia = null; this.mesVisto = -1; this.mesesSemApagao = 0; this.apagaoNoMes = false;
     this.geracao = 0; this.demanda = 0; this.exporta = 0; this.receita = 0;
@@ -52,12 +57,58 @@ export class Jogo {
 
   avisar(tipo, txt, extra) { this.eventos.push({ tipo, txt, ...extra }); }
   sujar(i) {
+    this.mudou.add(i);
     const x = i % NX, z = (i / NX) | 0;
     for (const [a, b] of [[x, z], [x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]])
       if (dentro(a, b)) this.sujos.add(((b / CHUNK) | 0) * 100 + ((a / CHUNK) | 0));
   }
-  matarArvore(i) { const k = this.arvoreEm.get(i); if (k !== undefined && !this.morta[k]) { this.morta[k] = 1; this.versaoArvores++; } }
-  por(i, alt, mat) { this.h[i] = alt; if (mat !== undefined) this.mat[i] = mat; this.er[i] = 0; this.matarArvore(i); this.sujar(i); }
+  matarArvore(i) { const k = this.arvoreEm.get(i); if (k !== undefined && !this.morta[k]) { this.morta[k] = 1; this.mortasNovas.push(k); this.versaoArvores++; return true; } return false; }
+  arvoreViva(i) { const k = this.arvoreEm.get(i); return k !== undefined && !this.morta[k]; }
+  por(i, alt, mat) {
+    const v = this.vox.get(i), h0 = this.h[i];
+    if (v) { const a = Math.min(h0, alt), b = Math.max(h0, alt); for (const y of [...v.keys()]) if (y >= a && y < b) v.delete(y); this.voxMudou.add(i); }
+    this.h[i] = alt; if (mat !== undefined) this.mat[i] = mat; this.er[i] = 0; this.matarArvore(i); this.assentar(i);
+  }
+
+  // ───────── blocos (o mundo é coluna + blocos soltos)
+  tipoEm(i, y) { // que bloco existe em (i, y); 0 = ar
+    const v = this.vox.get(i)?.get(y); if (v) return v; if (y >= this.h[i] || y < 0) return 0;
+    const b = this.mundo.base[i], m = this.mat[i]; if (m && y >= b) return MAT_BLOCO[m];
+    if (y === b - 1) return NATURAL[this.sup[i]]; return b - y > 3 || this.sup[i] === T.ROCHA ? 2 : 1;
+  }
+  solido(x, y, z) { if (y < 0) return true; if (!dentro(x, z)) return true; const i = idx(x, z); return y < this.h[i] || !!this.vox.get(i)?.has(y); }
+  topoDe(i) { const t = this.agua.tampa[i]; return t > this.h[i] && !this.adufaEm.has(i) ? t : this.h[i]; } // superfície vista de cima, mesmo com túnel embaixo
+  oco(i) { return this.agua.teto[i] < SEM_TETO; }
+  assentar(i, quieto = false) { // blocos soltos encostados no topo passam a fazer parte da coluna; recalcula o teto da água
+    const v = this.vox.get(i); let te = SEM_TETO, ta = 0;
+    if (v) {
+      if (Number.isInteger(this.h[i]) && !this.adufaEm.has(i)) while (v.has(this.h[i])) this.h[i]++;
+      for (const y of v.keys()) if (y >= this.h[i]) { te = Math.min(te, y); ta = Math.max(ta, y + 1); }
+      if (!v.size) this.vox.delete(i);
+    }
+    const g = this.adufaEm.get(i); if (g) { const c = g.a.cel[g.k]; te = Math.min(te, c.c + g.a.abertura * (c.t - c.c)); ta = Math.max(ta, c.t); }
+    this.agua.teto[i] = te; this.agua.tampa[i] = ta; if (!quieto) this.sujar(i);
+  }
+  bloqueado(i) { return !!this.ocup[i] || !Number.isInteger(this.h[i]) || this.ehComporta(i); }
+  porBloco(i, y, t) {
+    if (this.tipoEm(i, y) || this.bloqueado(i) || y < 1 || y > 110) return false;
+    let v = this.vox.get(i); if (!v) this.vox.set(i, v = new Map());
+    v.set(y, t); this.voxMudou.add(i); this.er[i] = 0; const b = this.mundo.base[i]; if (y >= b && y <= b + 3) this.matarArvore(i); this.assentar(i); return true;
+  }
+  tirarBloco(i, y) {
+    const t = this.tipoEm(i, y); if (!t || y < 1 || this.bloqueado(i)) return 0;
+    this.vazar(i, y, y + 1); return t === 11 ? 1 : t;
+  }
+  vazar(i, y0, y1) { // abre o vão [y0, y1) na coluna; o que está acima fica suspenso, como no Minecraft
+    let v = this.vox.get(i); const h = this.h[i], b = this.mundo.base[i];
+    if (y0 < h) {
+      const cima = []; for (let k = y1; k < h; k++) cima.push([k, !v?.has(k) && !this.mat[i] && k === b - 1 && this.sup[i] === T.GRAMA ? 11 : this.tipoEm(i, k)]);
+      if (cima.length && !v) this.vox.set(i, v = new Map()); for (const [k, q] of cima) v.set(k, q);
+      this.h[i] = y0; if (y0 <= b && !this.dono[i]) this.mat[i] = 0;
+    }
+    if (v) for (let k = y0; k < y1; k++) v.delete(k);
+    if (y0 <= b + 3 && y1 >= b) this.matarArvore(i); this.voxMudou.add(i); this.er[i] = 0; this.assentar(i);
+  }
 
   // ───────── tempo e clima
   get hora() { return (this.t / D.SEG_POR_MES % 1) * 24; }
@@ -119,10 +170,11 @@ export class Jogo {
       const { t, p } = this.local(r, x, z);
       if (t < -2 || t > g.L + 2) continue;
       const i = idx(x, z), q = Math.abs(p);
-      if (q < 1) fundo = Math.min(fundo, this.dono[i] ? this.mundo.base[i] : this.h[i]);
+      if (q < 1) fundo = Math.min(fundo, this.dono[i] ? this.mundo.base[i] : this.topoDe(i));
       let alt = crista;
       if (q > m.meia) { const tal = p > 0 ? m.jus : m.mon; if (!tal) continue; alt = Math.floor(crista - (q - m.meia) / tal); }
-      if (alt <= this.h[i]) { if (q <= m.meia) plano.set(i, -1); continue; }
+      if (alt <= this.topoDe(i)) { if (q <= m.meia) plano.set(i, -1); continue; }
+      if (this.oco(i)) { r.erro = 'Há um túnel ou blocos soltos no caminho'; continue; }
       if (this.ocup[i] === 2) { r.erro = 'Há casas no caminho da barragem'; continue; }
       if (this.ocup[i]) continue;
       if (this.dono[i]) altear[this.dono[i] - 1] = (altear[this.dono[i] - 1] || 0) + 1;
@@ -143,7 +195,7 @@ export class Jogo {
       const x = Math.round(a.x + g.ux * t + g.px * p), z = Math.round(a.z + g.uz * t + g.pz * p);
       if (!dentro(x, z)) break;
       const i = idx(x, z); if (plano.has(i)) continue;
-      if (this.h[i] < nivel && (!melhor || this.h[i] < this.h[melhor])) melhor = i;
+      if (this.topoDe(i) < nivel && (!melhor || this.h[i] < this.h[melhor])) melhor = i;
       break;
     }
     r.volAgua = 0; r.vaza = false;
@@ -152,12 +204,12 @@ export class Jogo {
       const i = fila.pop(), x = i % NX, z = (i / NX) | 0;
       r.alagadas.push(i); r.volAgua += nivel - this.h[i] - this.agua.w[i] * 0.5;
       if (z === NZ - 1) { r.vaza = true; break; }
-      const v = (a, b) => { if (!dentro(a, b)) return; const j = idx(a, b); if (vis[j] || plano.has(j) || this.h[j] >= nivel) return; vis[j] = 1; fila.push(j); };
+      const v = (a, b) => { if (!dentro(a, b)) return; const j = idx(a, b); if (vis[j] || plano.has(j) || this.topoDe(j) >= nivel) return; vis[j] = 1; fila.push(j); };
       v(x + 1, z); v(x - 1, z); v(x, z + 1); v(x, z - 1);
     }
     r.nivel = nivel;
     if (r.vaza) { r.erro = 'A água escapa pelos lados: apoie as pontas em terreno mais alto'; r.alagadas = []; }
-    for (const c of this.cidades) if (c.lotes.some((l) => vis[idx(l.x + 1, l.z + 1)]) && !r.vaza) r.cidades.push(c.nome);
+    for (const c of this.cidades) if (c.lotes.some((l) => vis[idx(l.x + 3, l.z + 3)]) && !r.vaza) r.cidades.push(c.nome);
     r.meses = Math.max(0, r.volAgua) / D.VAZAO_BASE / D.SEG_POR_MES;
     const queda = Math.max(0, r.altura - 3);
     r.mw = this.potencia(D.VAZAO_BASE, queda, 0.9);
@@ -182,7 +234,7 @@ export class Jogo {
       this.barragens.push(b);
     }
     Object.assign(b, { a: pl.a, b: pl.b, ux: pl.ux, uz: pl.uz, px: pl.px, pz: pl.pz, L: pl.L, crista: pl.crista, fundo: pl.fundo, material: pl.material, pronta: false, custo: (b.custo || 0) + pl.custo });
-    for (const c of pl.celulas) { this.alvo[c.i] = c.alvo; this.dono[c.i] = b.id + 0 + 1; }
+    for (const c of pl.celulas) { this.alvo[c.i] = c.alvo; this.dono[c.i] = b.id + 1; this.mudou.add(c.i); }
     this.enfileirar(b); this.versaoObjetos++;
     return b;
   }
@@ -195,13 +247,18 @@ export class Jogo {
   tocarObras(dt) {
     for (const b of this.barragens) {
       if (!b.obra) continue;
-      b.cred = (b.cred || 0) + dt * Math.max(45, b.obraTotal / 35);
+      b.cred = (b.cred || 0) + dt * Math.max(45, b.obraTotal / 35) * this.ritmoObra(b);
       while (b.cred >= 1 && b.obraK < b.obra.length) {
         b.cred--; const v = b.obra[b.obraK++], i = v % N, y = (v - i) / N;
-        if (this.h[i] < y) this.por(i, y, this.mat[i] === 3 && this.h[i] > this.mundo.base[i] ? 3 : D.MATERIAIS[b.material].id);
+        b.ult = v; if (this.h[i] < y) this.por(i, y, this.mat[i] === 3 && this.h[i] > this.mundo.base[i] ? 3 : D.MATERIAIS[b.material].id);
       }
       if (b.obraK >= b.obra.length) { b.obra = null; b.pronta = true; b.rompida = false; this.versaoObjetos++; this.avisar('bom', `${b.nome} pronta. O reservatório começou a encher.`, { som: 'pronto' }); }
     }
+  }
+  ritmoObra(b) { // quem está perto ajuda; sem jogadores (testes) a obra anda no ritmo normal
+    const js = Object.values(this.jogadores); if (!js.length) return 1;
+    const mx = (b.a.x + b.b.x) / 2, mz = (b.a.z + b.b.z) / 2, n = js.filter((p) => Math.hypot(p.x - mx, p.z - mz) < b.L / 2 + 16).length; b.ajuda = n;
+    return n ? 1 + (n - 1) * 0.5 : 0.5;
   }
   danos(b) { let d = 0; for (let i = 0; i < N; i++) if (this.dono[i] === b.id + 1 && this.alvo[i] > this.h[i] && !this.ehComporta(i)) d += this.alvo[i] - this.h[i]; return d; }
   custoReparo(b) { return Math.round(this.danos(b) * D.MATERIAIS[b.material].custo * 13) / 10; }
@@ -210,10 +267,10 @@ export class Jogo {
   ehComporta(i) { return this.comportas.some((c) => c.eixo.includes(i)); }
 
   erosao(dt) {
-    const { h, mat, dono } = this, { w, fx, fz } = this.agua, base = this.mundo.base;
+    const { h, mat, dono, vox } = this, { w, fx, fz } = this.agua, base = this.mundo.base;
     for (let i = NX; i < N; i++) {
-      const e = EROSAO[mat[i]];
-      if (!e || w[i] < 0.1 || h[i] <= base[i] + 1) continue;
+      if (w[i] < 0.1 || h[i] <= base[i] + 1) continue;
+      const top = vox.get(i)?.get(h[i] - 1), e = top ? D.BLOCOS[top].ero : EROSAO[mat[i]]; if (!e) continue;
       const v = Math.max(Math.abs(fx[i]), Math.abs(fz[i]), Math.abs(fx[i - 1]), Math.abs(fz[i - NX])) / w[i];
       if (v < 1.2) continue;
       const b = dono[i] ? this.barragens.find((q) => q.id === dono[i] - 1) : null;
@@ -224,7 +281,7 @@ export class Jogo {
       }
       this.er[i] += dt * e * v * Math.min(1.5, w[i]) * 0.16;
       if (this.er[i] >= 1) {
-        this.er[i] = 0; h[i] -= 1; this.sujar(i);
+        this.er[i] = 0; h[i] -= 1; if (top) { vox.get(i).delete(h[i]); this.voxMudou.add(i); } this.assentar(i);
         if (b && !b.rompida) { b.rompida = true; this.avisar('perigo', `A água passou por cima: ${b.nome} está se rompendo!`, { x: i % NX, z: (i / NX) | 0 }); }
       }
     }
@@ -267,7 +324,7 @@ export class Jogo {
     const { b, t, soleira } = pl, m = this.ponto(b, t, 0);
     for (const { i, p } of pl.calha) this.por(i, Math.max(this.mundo.base[i], Math.min(soleira, p > 0 ? this.alvo[i] - 2 : soleira, this.h[i])), 3);
     for (const { i } of pl.calha) this.alvo[i] = this.h[i];
-    for (const i of pl.muro) { this.mat[i] = 3; this.sujar(i); }
+    for (const i of pl.muro) { this.mat[i] = 3; this.sujar(i); } for (const { i } of pl.calha) this.vox.delete(i);
     const c = { id: this.prox++, barragem: b.id, t, x: m.x, z: m.z, soleira, crista: b.crista, eixo: pl.eixo, abertura: 0, alvo: 0, auto: true };
     this.comportas.push(c);
     for (const i of c.eixo) this.por(i, b.crista, 3);
@@ -288,10 +345,89 @@ export class Jogo {
     }
   }
 
+  // ───────── túneis
+  planejarTunel(a, b, tam) {
+    const d = D.TUNEIS[tam], g = this.geometria(a, b), r = { a, b, tam, cel: [], vol: 0, custo: 0, L: g.L, erro: null }, meia = d.l === 1 ? 0.71 : d.l / 2;
+    if (g.L < 3) { r.erro = 'Marque a saída mais longe'; return r; }
+    if (g.L > 130) { r.erro = 'Comprido demais (máximo 520 m)'; return r; }
+    if (Math.min(a.y, b.y) < 1) { r.erro = 'Fundo demais'; return r; }
+    const l = []; for (let z = Math.floor(Math.min(a.z, b.z)) - 2; z <= Math.max(a.z, b.z) + 2; z++) for (let x = Math.floor(Math.min(a.x, b.x)) - 2; x <= Math.max(a.x, b.x) + 2; x++) {
+      if (!dentro(x, z)) continue; const q = this.local({ a, ...g }, x, z); if (q.t < -0.5 || q.t > g.L + 0.5 || Math.abs(q.p) > meia) continue;
+      const i = idx(x, z), y = Math.round(a.y + (b.y - a.y) * lim(q.t / g.L, 0, 1)); if (this.topoDe(i) <= y) continue;
+      if (this.dono[i]) { r.erro = 'Passe pela rocha, ao lado da barragem'; continue; } if (this.ocup[i]) { r.erro = 'Há uma construção no caminho'; continue; }
+      if (this.h[i] < y) { r.erro = 'Cruza outra escavação'; continue; }
+      let n = 0; for (let k = y; k < y + d.h; k++) if (this.tipoEm(i, k)) n++; if (n) { l.push([a.y <= b.y ? q.t : -q.t, i, y]); r.vol += n; }
+    }
+    l.sort((p, q) => p[0] - q[0]); for (const [, i, y] of l) r.cel.push(i, y); r.custo = Math.round(r.vol * D.CUSTO.tunel * 100) / 100;
+    if (!r.erro && !r.vol) r.erro = 'Não há nada para escavar entre os dois pontos'; return r;
+  }
+  construirTunel(pl) {
+    if (pl.erro) { this.avisar('erro', pl.erro); return null; } if (this.tuneis.length > 5) { this.avisar('erro', 'Espere os outros túneis terminarem'); return null; }
+    if (!this.pagar(pl.custo)) return null; const t = { id: 'V' + this.prox++, h: D.TUNEIS[pl.tam].h, cel: pl.cel, k: 0, n: pl.cel.length, x: pl.a.x, y: pl.a.y, z: pl.a.z }; this.tuneis.push(t); return t;
+  }
+  escavarTuneis(dt) {
+    for (const t of [...this.tuneis]) {
+      t.cred = (t.cred || 0) + dt * Math.max(10, t.n / 40);
+      while (t.cred >= 1 && t.k < t.n) { t.cred--; const i = t.cel[t.k], y = t.cel[t.k + 1]; t.k += 2; if (!this.bloqueado(i) && !this.dono[i]) this.vazar(i, y, y + t.h); t.x = i % NX; t.y = y; t.z = (i / NX) | 0; }
+      if (t.k >= t.n) { this.tuneis.splice(this.tuneis.indexOf(t), 1); this.avisar('bom', 'Túnel aberto de ponta a ponta.', { som: 'pronto', x: t.x, z: t.z }); }
+    }
+  }
+
+  // ───────── comportas avulsas: fecham túneis e canais. Na água, são um teto que sobe e desce.
+  planejarAdufa(x, y, z) {
+    if (!dentro(x, z) || y < 1 || this.solido(x, y, z)) return { erro: 'Mire no vão do túnel ou do canal' };
+    let m = null; for (const [dx, dz] of [[1, 0], [0, 1]]) {
+      const cel = [[x, z]], borda = []; for (const s of [1, -1]) { let k = 1; while (k < 9 && dentro(x + dx * s * k, z + dz * s * k) && !this.solido(x + dx * s * k, y, z + dz * s * k)) { cel.push([x + dx * s * k, z + dz * s * k]); k++; } const X = x + dx * s * k, Z = z + dz * s * k; if (k < 9 && dentro(X, Z)) borda.push([X, Z]); }
+      if (borda.length === 2 && cel.length <= 8 && (!m || cel.length < m.cel.length)) m = { cel, borda, dir: [dz, dx] };
+    }
+    if (!m) return { erro: 'Precisa de parede dos dois lados (vão de até 8 blocos)' };
+    let margem = 99; for (const [a, b] of m.borda) { let k = y; while (k < y + 9 && this.solido(a, k, b)) k++; margem = Math.min(margem, k); }
+    const cel = []; let area = 0; for (const [a, b] of m.cel) {
+      const i = idx(a, b), c = this.h[i], te = this.agua.teto[i]; if (this.ocup[i] || !Number.isInteger(c)) return { erro: 'Lugar ocupado' };
+      if (te <= y) return { erro: 'O chão aqui está solto: feche o vão de baixo antes' }; const t = te < SEM_TETO ? te : margem;
+      if (t - c < 1 || t - c > 12) return { erro: 'Vão alto demais (máximo 12 blocos)' }; cel.push({ i, c, t }); area += t - c;
+    }
+    return { x, y, z, cel, dir: m.dir, larg: cel.length, alt: Math.max(...cel.map((q) => q.t - q.c)), custo: Math.round((D.CUSTO.adufa + area * D.CUSTO.adufaArea) * 10) / 10 };
+  }
+  construirAdufa(pl) {
+    if (pl.erro) { this.avisar('erro', pl.erro); return null; } if (!this.pagar(pl.custo)) return null;
+    const mx = pl.cel.reduce((s, q) => s + q.i % NX, 0) / pl.cel.length, mz = pl.cel.reduce((s, q) => s + ((q.i / NX) | 0), 0) / pl.cel.length, c = Math.min(...pl.cel.map((q) => q.c));
+    const o = { id: 'G' + this.prox++, x: mx, z: mz, y: c, alt: pl.alt, cel: pl.cel, dir: pl.dir, abertura: 0, alvo: 0, modo: 'manual', limite: c + pl.alt, custo: pl.custo, alta: null, baixa: null };
+    this.adufas.push(o); for (const q of o.cel) { this.ocup[q.i] = 1; this.matarArvore(q.i); this.mudou.add(q.i); } this.religarAdufas(); this.versaoObjetos++; return o;
+  }
+  religarAdufas() { const v = [...this.adufaEm.keys()]; this.adufaEm.clear(); for (const a of this.adufas) a.cel.forEach((c, k) => this.adufaEm.set(c.i, { a, k })); for (const i of new Set([...v, ...this.adufaEm.keys()])) this.assentar(i, true); }
+  nivelEm(x, z, r = 0) { let n = null; for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (dentro(x + a, z + b)) { const i = idx(x + a, z + b); if (this.agua.w[i] > 0.15) n = Math.max(n ?? 0, this.h[i] + this.agua.w[i]); } return n; }
+  operarAdufas(dt) {
+    for (const a of this.adufas) {
+      const l = [1, -1].map((s) => { let n = null; for (let k = 1; k <= 3; k++) { const q = this.nivelEm(Math.round(a.x) + a.dir[0] * s * k, Math.round(a.z) + a.dir[1] * s * k); if (q != null) n = Math.max(n ?? 0, q); } return n; });
+      a.alta = l[0] == null ? l[1] : l[1] == null ? l[0] : Math.max(l[0], l[1]); a.baixa = l[0] == null || l[1] == null ? null : Math.min(l[0], l[1]);
+      if (a.modo === 'montante') a.alvo = a.alta == null ? 0 : lim((a.alta - a.limite) / 0.6, 0, 1); else if (a.modo === 'jusante') a.alvo = a.baixa == null ? 1 : lim(1 - (a.baixa - a.limite) / 0.6, 0, 1);
+      const antes = a.abertura; a.abertura += lim(a.alvo - a.abertura, -dt * 0.25, dt * 0.25); if (a.abertura !== antes) for (const c of a.cel) this.assentar(c.i, true);
+    }
+  }
+
+  // ───────── sirenes: uma régua na água mais próxima e um alarme quando ela passa da marca
+  planejarSirene(x, z) {
+    if (!dentro(x, z)) return { erro: 'Fora do mapa' }; const i = idx(x, z);
+    if (this.ocup[i] || this.sup[i] === T.ASFALTO || !Number.isInteger(this.h[i])) return { erro: 'Lugar ocupado' }; if (!this.oco(i) && this.agua.w[i] > 0.1) return { erro: 'Ponha em terra firme, perto da água' };
+    let m = null, dm = 15; for (let b = -14; b <= 14; b++) for (let a = -14; a <= 14; a++) { const d = Math.hypot(a, b); if (d < dm && dentro(x + a, z + b)) { const k = idx(x + a, z + b); if (this.agua.w[k] > 0.3 && !this.oco(k)) { dm = d; m = { x: x + a, z: z + b }; } } }
+    const s = m || { x, z }, n = m && this.nivelEm(s.x, s.z), fundo = this.topoDe(idx(s.x, s.z)); return { x, z, y: this.topoDe(i), sx: s.x, sz: s.z, fundo, nivel: n, limite: Math.round((n == null ? fundo + 0.5 : n + 1.5) * 4) / 4, custo: D.CUSTO.sirene };
+  }
+  construirSirene(pl) {
+    if (pl.erro) { this.avisar('erro', pl.erro); return null; } if (this.sirenes.length >= 40) { this.avisar('erro', 'Limite de 40 sirenes'); return null; } if (!this.pagar(pl.custo)) return null;
+    const { erro, custo, ...q } = pl, s = { id: 'S' + this.prox++, ...q, ativa: false, muda: false }, i = idx(s.x, s.z); this.sirenes.push(s); this.ocup[i] = 1; this.matarArvore(i); this.mudou.add(i); this.versaoObjetos++; return s;
+  }
+  verSirenes() {
+    for (const s of this.sirenes) {
+      s.nivel = this.nivelEm(s.sx, s.sz, 1); const liga = s.nivel != null && s.nivel > s.limite - (s.ativa ? 0.4 : 0);
+      if (liga && !s.ativa) this.avisar('perigo', `Sirene: a água passou de ${Math.round((s.limite - s.fundo) * 4)} m na régua!`, { x: s.x, z: s.z, som: 'sirene' }); if (!liga) s.muda = false; s.ativa = liga;
+    }
+  }
+
   // ───────── turbinas
   planejarTurbina(x, z, tipo) {
     const b = this.barragemEm(x, z), def = D.TURBINAS[tipo];
-    if (!b) return { erro: 'Clique em cima de uma barragem' };
+    if (!b) return this.planejarTurbinaLivre(x, z, tipo);
     if (!b.pronta) return { erro: 'Espere a barragem ficar pronta' };
     const t = Math.round(this.local(b, x, z).t);
     const pm = this.foraDaBarragem(b, t, -1), pj = this.foraDaBarragem(b, t, 1);
@@ -311,6 +447,22 @@ export class Jogo {
     return { b, t, tipo, tomada, casa, fuga, pad, y, queda, mw: this.potencia(def.q, queda, def.eta * f), custo: def.custo,
       aviso: this.h[idx(tomada.x, tomada.z)] > b.crista - 4 ? 'Tomada de água rasa: só gera com o lago quase cheio' : f < 0.7 ? `Queda de ${Math.round(queda * 4)} m fora da faixa ideal da ${def.nome}` : null };
   }
+  // parede feita à mão, ou cachoeira: procura água alta de um lado e saída baixa do outro
+  planejarTurbinaLivre(x, z, tipo) {
+    const def = D.TURBINAS[tipo], w = this.agua.w; let m = null;
+    for (const [dx, dz] of [[0, 1], [1, 0], [-1, 0], [0, -1]]) {
+      let a = null; for (let k = 0; k < 24; k++) { const X = x - dx * k, Z = z - dz * k; if (!dentro(X, Z)) break; if (w[idx(X, Z)] > 0.6) { a = { x: X, z: Z }; break; } }
+      if (!a) continue; const sup = this.h[idx(a.x, a.z)] + w[idx(a.x, a.z)];
+      let k = 0; while (k < 24 && dentro(x + dx * (k + 1), z + dz * (k + 1)) && this.topoDe(idx(x + dx * (k + 1), z + dz * (k + 1))) >= sup - 2) k++;
+      const ponto = (n) => ({ x: x + dx * (k + n), z: z + dz * (k + n) }), tomada = { x: a.x - dx * 2, z: a.z - dz * 2 }, casa = ponto(3), fuga = ponto(7);
+      if (![tomada, casa, fuga].every((q) => dentro(q.x - 3, q.z - 3) && dentro(q.x + 3, q.z + 3))) continue;
+      const f = idx(fuga.x, fuga.z), queda = sup - this.h[f] - w[f]; if (queda < 1.6 || (m && m.queda >= queda)) continue;
+      const pad = []; let livre = true; for (let q = -2; q <= 1; q++) for (let p = -2; p <= 1; p++) { const i = idx(casa.x + p, casa.z + q); if (this.ocup[i] || this.dono[i]) livre = false; pad.push(i); }
+      if (!livre) continue; const fq = this.fatorQueda(def, queda);
+      m = { b: null, t: 0, tipo, tomada, casa, fuga, pad, y: Math.round(this.h[f]) + 1, queda, dir: [dx, dz], mw: this.potencia(def.q, queda, def.eta * fq), custo: def.custo, aviso: fq < 0.7 ? `Queda de ${Math.round(queda * 4)} m fora da faixa ideal da ${def.nome}` : null };
+    }
+    return m || { erro: 'Precisa de água alta de um lado da parede e saída baixa do outro' };
+  }
   fatorQueda(def, H) {
     const [a, b, c, d] = def.h;
     if (H <= a || H >= d) return 0;
@@ -323,7 +475,7 @@ export class Jogo {
     if (!this.liberado(D.TURBINAS[pl.tipo])) { this.avisar('erro', 'Turbina ainda não liberada'); return null; }
     if (!this.pagar(pl.custo)) return null;
     for (const i of pl.pad) { this.por(i, pl.y, 3); this.ocup[i] = 1; }
-    const u = { id: 'T' + this.prox++, tipo: pl.tipo, barragem: pl.b.id, t: pl.t, tomada: pl.tomada, casa: pl.casa, fuga: pl.fuga, y: pl.y, pad: pl.pad, rot: Math.atan2(pl.b.px, pl.b.pz), modo: 'auto', manual: 1, abertura: 0, mw: 0, q: 0, queda: 0, x: pl.casa.x, z: pl.casa.z };
+    const u = { id: 'T' + this.prox++, tipo: pl.tipo, barragem: pl.b ? pl.b.id : null, t: pl.t, tomada: pl.tomada, casa: pl.casa, fuga: pl.fuga, y: pl.y, pad: pl.pad, rot: pl.b ? Math.atan2(pl.b.px, pl.b.pz) : Math.atan2(pl.dir[0], pl.dir[1]), modo: 'auto', manual: 1, abertura: 0, mw: 0, q: 0, queda: 0, x: pl.casa.x, z: pl.casa.z };
     this.turbinas.push(u); this.versaoObjetos++; return u;
   }
   medirTurbina(u) {
@@ -362,7 +514,7 @@ export class Jogo {
     if (!dentro(x - r, z - r) || !dentro(x + r, z + r)) return { erro: 'Perto demais da borda' };
     let mn = 999, mx = -1; const cel = [];
     for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
-      const i = idx(x + dx, z + dz); if (this.ocup[i] || this.dono[i] || this.sup[i] === T.ASFALTO) return { erro: 'Lugar ocupado' };
+      const i = idx(x + dx, z + dz); if (this.ocup[i] || this.dono[i] || this.sup[i] === T.ASFALTO) return { erro: 'Lugar ocupado' }; if (this.oco(i)) return { erro: 'Há um túnel aqui embaixo' };
       if (this.agua.w[i] > 0.1) return { erro: 'Tem água aqui' };
       mn = Math.min(mn, this.h[i]); mx = Math.max(mx, this.h[i]); cel.push(i);
     }
@@ -393,7 +545,7 @@ export class Jogo {
   }
   terraplanar(x, z, modo) {
     const cel = [];
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (dentro(x + dx, z + dz)) { const i = idx(x + dx, z + dz); if (!this.ocup[i] && !this.dono[i] && this.sup[i] !== T.ASFALTO) cel.push(i); }
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (dentro(x + dx, z + dz)) { const i = idx(x + dx, z + dz); if (!this.ocup[i] && !this.dono[i] && !this.oco(i) && this.sup[i] !== T.ASFALTO) cel.push(i); }
     if (!cel.length) { this.avisar('erro', 'Não dá para mexer aqui'); return; }
     if (!this.pagar(cel.length * D.CUSTO.escavar)) return;
     const ref = this.h[idx(x, z)];
@@ -407,6 +559,8 @@ export class Jogo {
     const cortar = (id) => { this.linhas = this.linhas.filter((l) => l.a !== id && l.b !== id); };
     if (tirar(this.turbinas)) { for (const i of o.pad) this.ocup[i] = 0; cortar(o.id); this.dinheiro += D.TURBINAS[o.tipo].custo * 0.4; }
     else if (tirar(this.renovaveis)) { for (const i of o.cel) this.ocup[i] = 0; cortar(o.id); this.dinheiro += D.RENOVAVEIS[o.tipo].custo * 0.4; }
+    else if (tirar(this.adufas)) { for (const q of o.cel) { this.ocup[q.i] = 0; this.mudou.add(q.i); } this.religarAdufas(); this.dinheiro += o.custo * 0.4; }
+    else if (tirar(this.sirenes)) { const i = idx(o.x, o.z); this.ocup[i] = 0; this.mudou.add(i); this.dinheiro += D.CUSTO.sirene * 0.4; }
     else if (tirar(this.linhas)) this.dinheiro += o.custo * 0.4;
     else if (tirar(this.comportas)) { for (const i of o.eixo) this.por(i, o.crista, 3); }
     else if (this.barragens.includes(o)) {
@@ -414,7 +568,7 @@ export class Jogo {
       tirar(this.barragens); this.comportas = this.comportas.filter((c) => c.barragem !== o.id);
       for (let i = 0; i < N; i++) if (this.dono[i] === o.id + 1) { this.dono[i] = 0; this.alvo[i] = 0; this.por(i, this.mundo.base[i], 0); }
     }
-    this.versaoObjetos++;
+    for (const i of [...(o.pad || []), ...(o.cel || [])]) if (Number.isInteger(i)) this.mudou.add(i); this.versaoObjetos++;
   }
 
   // ───────── rede elétrica
@@ -465,24 +619,25 @@ export class Jogo {
   // ───────── cidades
   lotear(c) {
     const v = [];
-    for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) {
-      const x = c.x + a * 4 - 1, z = c.z + b * 4 - 1, d = Math.hypot(a, b);
-      if (d * 4 > c.r) continue;
+    for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) {
+      const x = c.x + a * PASSO_LOTE - 3, z = c.z + b * PASSO_LOTE - 3, d = Math.hypot(a, b);
+      if (d * PASSO_LOTE > c.r) continue;
       let ok = true;
-      for (let dz = 0; dz < 3 && ok; dz++) for (let dx = 0; dx < 3; dx++) if (!dentro(x + dx, z + dz) || this.mundo.base[idx(x + dx, z + dz)] !== c.y) { ok = false; break; }
+      for (let dz = 0; dz < LOTE && ok; dz++) for (let dx = 0; dx < LOTE; dx++) if (!dentro(x + dx, z + dz) || this.mundo.base[idx(x + dx, z + dz)] !== c.y) { ok = false; break; }
       if (ok) v.push({ x, z, d: d + hash2(a, b, c.x) * 0.8 });
     }
     c.vagas = v.sort((p, q) => p.d - q.d);
     c.popMax = v.length * 0.55 * D.PREDIOS[3].cap;
   }
   capacidade(c) { return c.lotes.reduce((s, l) => s + D.PREDIOS[l.t].cap, 0); }
+  terrenoLivre(c, q) { for (let dz = 0; dz < LOTE; dz++) for (let dx = 0; dx < LOTE; dx++) { const i = idx(q.x + dx, q.z + dz); if (this.h[i] !== c.y || this.vox.has(i) || this.ocup[i]) return false; } return true; }
   novoLote(c) {
-    const v = c.vagas.find((q) => !c.lotes.some((l) => l.x === q.x && l.z === q.z) && !(q.seco > this.t) && this.agua.w[idx(q.x + 1, q.z + 1)] < 0.1);
+    const v = c.vagas.find((q) => !c.lotes.some((l) => l.x === q.x && l.z === q.z) && !(q.seco > this.t) && this.agua.w[idx(q.x + 3, q.z + 3)] < 0.1 && this.terrenoLivre(c, q));
     if (!v) return false;
-    for (let dz = -1; dz <= 3; dz++) for (let dx = -1; dx <= 3; dx++) {
+    for (let dz = -2; dz <= LOTE + 1; dz++) for (let dx = -2; dx <= LOTE + 1; dx++) {
       if (!dentro(v.x + dx, v.z + dz)) continue;
       const i = idx(v.x + dx, v.z + dz); if (this.h[i] !== c.y || this.dono[i]) continue;
-      const rua = dx < 0 || dz < 0 || dx > 2 || dz > 2;
+      const rua = dx < 0 || dz < 0 || dx >= LOTE || dz >= LOTE;
       if (!rua) this.ocup[i] = 2;
       if (!rua || !this.ocup[i]) this.sup[i] = rua ? T.ASFALTO : T.CALCADA;
       this.matarArvore(i); this.sujar(i);
@@ -495,19 +650,19 @@ export class Jogo {
     // alterna entre ocupar terreno novo e verticalizar o centro
     let tMax = 0; D.PREDIOS.forEach((p, k) => { if (c.pop >= p.pop) tMax = k; });
     const sobe = c.lotes.filter((l) => l.t < tMax).sort((p, q) => (p.d + p.t * 1.7) - (q.d + q.t * 1.7))[0];
-    if (sobe && (sobe.d < 1.2 + c.lotes.length * 0.03 || !this.novoLote(c))) { sobe.t++; this.versaoObjetos++; } else if (!sobe) this.novoLote(c);
+    if (sobe && (sobe.d < 1.2 + c.lotes.length * 0.08 || !this.novoLote(c))) { sobe.t++; this.versaoObjetos++; } else if (!sobe) this.novoLote(c);
   }
   viverCidades(dt) {
     for (const c of this.cidades) {
       const w = this.agua.w;
       for (const l of [...c.lotes]) {
-        const prof = w[idx(l.x + 1, l.z + 1)];
+        const prof = w[idx(l.x + 3, l.z + 3)];
         l.agua = prof > 0.5 ? l.agua + dt : Math.max(0, l.agua - dt);
         if (l.agua > 5) {
           c.lotes.splice(c.lotes.indexOf(l), 1);
           const v = c.vagas.find((q) => q.x === l.x && q.z === l.z); if (v) v.seco = this.t + 60;
-          for (let dz = 0; dz < 3; dz++) for (let dx = 0; dx < 3; dx++) this.ocup[idx(l.x + dx, l.z + dz)] = 0;
-          const perde = Math.min(c.pop, D.PREDIOS[l.t].cap * 0.8), multa = [0.5, 1.5, 5, 15][l.t];
+          for (let dz = 0; dz < LOTE; dz++) for (let dx = 0; dx < LOTE; dx++) { const i = idx(l.x + dx, l.z + dz); this.ocup[i] = 0; this.mudou.add(i); }
+          const avisada = this.sirenes.some((s) => s.ativa && Math.hypot(s.x - c.x, s.z - c.z) < c.r + 20), perde = Math.min(c.pop, D.PREDIOS[l.t].cap * (avisada ? 0.4 : 0.8)), multa = [1.4, 4, 13, 40][l.t] * (avisada ? 0.5 : 1); // sirene dá tempo de evacuar
           c.pop -= perde; this.dinheiro -= multa; this.versaoObjetos++;
           if (!(c.avisoAgua > this.t)) { c.avisoAgua = this.t + 20; this.avisar('perigo', `${c.nome} está alagada! Você paga indenização por cada prédio perdido.`, { x: c.x, z: c.z }); }
         }
@@ -524,7 +679,7 @@ export class Jogo {
       c.era = e;
     }
     // mata submersa morre
-    if (this.passos % 50 === 0) for (const [i, k] of this.arvoreEm) if (!this.morta[k] && this.agua.w[i] > 1.2) { this.morta[k] = 1; this.versaoArvores++; }
+    if (this.passos % 50 === 0) for (const [i, k] of this.arvoreEm) if (!this.morta[k] && this.h[i] + this.agua.w[i] > this.mundo.base[i] + 1.2 && !this.oco(i)) this.matarArvore(i);
   }
   popLuz() { return this.cidades.reduce((s, c) => s + (c.ligada ? c.pop * c.atendida : 0), 0); }
   popTotal() { return this.cidades.reduce((s, c) => s + c.pop, 0); }
@@ -552,14 +707,57 @@ export class Jogo {
   // ───────── laço: um passo = 0,1 s de jogo
   passo() {
     this.t += DT; this.passos++;
-    this.clima(); this.tocarObras(DT); this.operarComportas(DT);
+    this.clima(); this.tocarObras(DT); this.escavarTuneis(DT); this.operarComportas(DT); this.operarAdufas(DT);
     for (const u of this.turbinas) this.passarAgua(u);
     this.agua.passo();
-    if (this.passos % 5 === 0) { this.despachar(DT * 5); this.erosao(DT * 5); this.viverCidades(DT * 5); this.verMissoes(); }
+    if (this.passos % 5 === 0) { this.despachar(DT * 5); this.erosao(DT * 5); this.verSirenes(); this.viverCidades(DT * 5); this.verMissoes(); }
     if (this.passos % 50 === 0) {
       const b = this.barragens[0];
       this.hist.push({ g: this.geracao, d: this.demanda, q: this.agua.vazao, n: b ? lim(((this.nivelMontante(b, b.L / 2) ?? b.fundo) - b.fundo) / (b.crista - b.fundo), 0, 1.1) : 0 });
       if (this.hist.length > 144) this.hist.shift();
+    }
+  }
+
+  // ───────── ações: tudo que um jogador faz passa por aqui (na rede, só o anfitrião executa)
+  entrar(pid, nome, cor) {
+    nome = String(nome || 'Jogador').replace(/[<>&"]/g, '').slice(0, 16); const c = this.cidades[0];
+    this.mochilas[nome] ||= { ...D.MOCHILA };
+    return this.jogadores[pid] = { nome, cor: cor | 0, x: c.x + 4, y: this.h[idx(c.x + 4, c.z + 4)] + 0.01, z: c.z + 4, ry: 0, rx: 0, item: 1, gesto: 0, anda: 0 };
+  }
+  sair(pid) { delete this.jogadores[pid]; }
+  acao(a, pid = 'h') {
+    const int = (v, m) => Number.isInteger(v) && v >= 0 && v < m, xz = (o) => o && int(o.x, NX) && int(o.z, NZ), p = this.jogadores[pid];
+    const no = (l) => l.find((o) => o.id === a.id), moch = p && this.mochilas[p.nome];
+    const perto = (i, y) => !p || Math.hypot(i % NX + 0.5 - p.x, y + 0.5 - p.y - 1.4, ((i / NX) | 0) + 0.5 - p.z) < 10;
+    switch (a?.k) {
+      case 'bloco': {
+        if (!int(a.i, N) || !int(a.y, 111) || !int(a.t, 10) || !D.BLOCOS[a.t] || !perto(a.i, a.y)) return null;
+        const tem = moch?.[a.t] > 0; if (!tem && this.dinheiro < D.BLOCOS[a.t].preco) { this.avisar('erro', 'Mochila vazia e sem dinheiro para comprar'); return null; }
+        if (!this.porBloco(a.i, a.y, a.t)) return null;
+        if (tem) moch[a.t]--; else this.dinheiro -= D.BLOCOS[a.t].preco; this.blocosPostos++; return true;
+      }
+      case 'quebrar': {
+        if (!int(a.i, N) || !int(a.y, 111) || !perto(a.i, a.y)) return null;
+        if (this.arvoreViva(a.i) && a.y >= this.mundo.base[a.i]) { this.matarArvore(a.i); if (moch) moch[4] = (moch[4] || 0) + 4; return true; }
+        const t = this.tirarBloco(a.i, a.y); if (t && moch) moch[t] = Math.min(999, (moch[t] || 0) + 1); return t || null;
+      }
+      case 'balde': if (!int(a.i, N) || !perto(a.i, this.h[a.i])) return null; if (a.tira) this.agua.w[a.i] = Math.max(0, this.agua.w[a.i] - 2); else this.agua.w[a.i] += 1.5; return true;
+      case 'barragem': return xz(a.a) && xz(a.b) && int(a.crista, 120) && D.MATERIAIS[a.mat] ? this.construirBarragem(this.planejarBarragem({ x: a.a.x, z: a.a.z }, { x: a.b.x, z: a.b.z }, a.crista, a.mat)) : null;
+      case 'comporta': return xz(a) ? this.construirComporta(this.planejarComporta(a.x, a.z)) : null;
+      case 'turbina': return xz(a) && D.TURBINAS[a.tipo] ? this.construirTurbina(this.planejarTurbina(a.x, a.z, a.tipo)) : null;
+      case 'ren': return xz(a) && D.RENOVAVEIS[a.tipo] ? this.construirRenovavel(this.planejarRenovavel(a.x, a.z, a.tipo)) : null;
+      case 'linha': return this.construirLinha(this.planejarLinha(a.a, a.b));
+      case 'terreno': return xz(a) ? (this.terraplanar(a.x, a.z, a.modo === 'cavar' ? 'cavar' : 'aterrar'), true) : null;
+      case 'reparar': { const b = no(this.barragens); if (b) this.reparar(b); return true; }
+      case 'modo': { const u = no(this.turbinas); if (u) { if (['auto', 'manual', 'desligada'].includes(a.modo)) u.modo = a.modo; if (a.manual >= 0) u.manual = lim(+a.manual, 0, 1); } return true; }
+      case 'gate': { const c = no(this.comportas); if (c) { if (typeof a.auto === 'boolean') { c.auto = a.auto; c.alvo = c.abertura; } if (a.alvo >= 0) c.alvo = lim(+a.alvo, 0, 1); } return true; }
+      case 'tunel': return xz(a.a) && xz(a.b) && int(a.a.y, 100) && int(a.b.y, 100) && Object.hasOwn(D.TUNEIS, a.tam) ? this.construirTunel(this.planejarTunel({ x: a.a.x, y: a.a.y, z: a.a.z }, { x: a.b.x, y: a.b.y, z: a.b.z }, a.tam)) : null;
+      case 'adufa': return xz(a) && int(a.y, 111) ? this.construirAdufa(this.planejarAdufa(a.x, a.y, a.z)) : null;
+      case 'adufaCtl': { const c = no(this.adufas); if (!c) return null; if (['manual', 'montante', 'jusante'].includes(a.modo)) { c.modo = a.modo; c.alvo = c.abertura; } if (a.alvo >= 0) c.alvo = lim(+a.alvo, 0, 1); if (Number.isFinite(a.limite)) c.limite = lim(a.limite, c.y, c.y + 60); return true; }
+      case 'sirene': return xz(a) ? this.construirSirene(this.planejarSirene(a.x, a.z)) : null;
+      case 'sireneCtl': { const s = no(this.sirenes); if (!s) return null; if (Number.isFinite(a.limite)) s.limite = lim(a.limite, s.fundo, s.fundo + 60); if (typeof a.muda === 'boolean') s.muda = a.muda; return true; }
+      case 'demolir': { const o = no(this.turbinas) || no(this.renovaveis) || no(this.comportas) || no(this.adufas) || no(this.sirenes) || no(this.barragens); if (o) this.demolir(o); return true; }
+      default: return null;
     }
   }
 
@@ -568,19 +766,23 @@ export class Jogo {
     const cel = []; const base = this.mundo.base, topo = this.mundo.topo;
     for (let i = 0; i < N; i++) if (this.h[i] !== base[i] || this.mat[i] || this.sup[i] !== topo[i] || this.dono[i] || this.ocup[i]) cel.push(i, Math.round(this.h[i] * 100) / 100, this.mat[i], this.sup[i], this.alvo[i], this.dono[i], this.ocup[i]);
     const a16 = (f, e, o = 0) => { const u = new Uint16Array(N); for (let i = 0; i < N; i++) u[i] = lim(Math.round((f[i] + o) * e), 0, 65535); return b64(new Uint8Array(u.buffer)); };
-    const k = ['t', 'passos', 'dinheiro', 'nivel', 'missao', 'meta', 'metasFeitas', 'turbinas', 'comportas', 'renovaveis', 'linhas', 'prox', 'anoFator', 'cheia', 'mesVisto', 'mesesSemApagao', 'apagaoNoMes', 'hist'];
-    const o = { v: 1, semente: this.mundo.semente, cel, w: a16(this.agua.w, 500), fx: a16(this.agua.fx, 400, 80), fz: a16(this.agua.fz, 400, 80), vz: this.agua.vazao, morta: b64(this.morta) };
+    const k = ['t', 'passos', 'dinheiro', 'nivel', 'missao', 'meta', 'metasFeitas', 'turbinas', 'comportas', 'renovaveis', 'linhas', 'prox', 'anoFator', 'cheia', 'mesVisto', 'mesesSemApagao', 'apagaoNoMes', 'hist', 'blocosPostos', 'mochilas', 'adufas', 'sirenes', 'tuneis'];
+    const o = { v: 2, vox: this.compactarVox(), semente: this.mundo.semente, cel, w: a16(this.agua.w, 500), fx: a16(this.agua.fx, 400, 80), fz: a16(this.agua.fz, 400, 80), vz: this.agua.vazao, morta: b64(this.morta) };
     for (const n of k) o[n] = this[n];
     o.barragens = this.barragens.map((b) => ({ ...b, obra: null, emObra: !!b.obra }));
     o.cidades = this.cidades.map(({ vagas, ...c }) => c);
     return o;
   }
+  compactarVox() { const r = []; for (const [i, m] of this.vox) { let u = null; for (const [y, t] of [...m].sort((p, q) => p[0] - q[0])) if (u && u[1] + u[3] === y && u[2] === t) u[3]++; else { if (u) r.push(...u); u = [i, y, t, 1]; } if (u) r.push(...u); } return r; } // [coluna, y, bloco, quantos]
   carregar(o) {
     for (let k = 0; k < o.cel.length; k += 7) { const i = o.cel[k]; this.h[i] = o.cel[k + 1]; this.mat[i] = o.cel[k + 2]; this.sup[i] = o.cel[k + 3]; this.alvo[i] = o.cel[k + 4]; this.dono[i] = o.cel[k + 5]; this.ocup[i] = o.cel[k + 6]; }
     const ler = (s, f, e, d = 0) => { const u = new Uint16Array(deb64(s).buffer); for (let i = 0; i < N; i++) f[i] = u[i] / e - d; };
     ler(o.w, this.agua.w, 500); ler(o.fx, this.agua.fx, 400, 80); ler(o.fz, this.agua.fz, 400, 80);
     this.agua.vazao = o.vz; this.morta.set(deb64(o.morta));
-    for (const n of ['t', 'passos', 'dinheiro', 'nivel', 'missao', 'meta', 'metasFeitas', 'turbinas', 'comportas', 'renovaveis', 'linhas', 'prox', 'anoFator', 'cheia', 'mesVisto', 'mesesSemApagao', 'apagaoNoMes', 'hist', 'barragens']) this[n] = o[n];
+    for (const n of ['t', 'passos', 'dinheiro', 'nivel', 'missao', 'meta', 'metasFeitas', 'turbinas', 'comportas', 'renovaveis', 'linhas', 'prox', 'anoFator', 'cheia', 'mesVisto', 'mesesSemApagao', 'apagaoNoMes', 'hist', 'barragens', 'blocosPostos', 'mochilas']) this[n] = o[n];
+    for (let k = 0; k < o.vox.length; k += 4) { let v = this.vox.get(o.vox[k]); if (!v) this.vox.set(o.vox[k], v = new Map()); for (let q = 0; q < o.vox[k + 3]; q++) v.set(o.vox[k + 1] + q, o.vox[k + 2]); }
+    for (const n of ['adufas', 'sirenes', 'tuneis']) this[n] = o[n] || []; this.religarAdufas();
+    for (const i of this.vox.keys()) this.assentar(i);
     this.cidades.forEach((c, k) => { const vagas = c.vagas; Object.assign(c, o.cidades[k]); c.vagas = vagas; });
     for (const b of this.barragens) if (b.emObra) { this.enfileirar(b); this.fecharFila(b); }
   }

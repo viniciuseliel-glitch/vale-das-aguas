@@ -7,6 +7,7 @@ execSync('npx --yes esbuild@0.25.0 js/main.js --bundle --minify --format=esm --t
 const js = readFileSync('.pacote.js', 'utf8').replaceAll('</script', '<\\/script'); rmSync('.pacote.js');
 const html = readFileSync('index.html', 'utf8')
   .replace(/<link rel="stylesheet"[^>]*>/, () => `<style>${readFileSync('css/estilo.css', 'utf8')}</style>`)
+  .replace(/<script src="vendor\/peerjs.min.js"><\/script>/, () => `<script>${readFileSync('vendor/peerjs.min.js', 'utf8').replaceAll('</script', '<\\/script').replace(/\/\/# sourceMappingURL.*$/m, '')}</script>`)
   .replace(/<script type="importmap">.*?<\/script>\n?/s, '')
   .replace(/<script type="module" src="js\/main.js"><\/script>/, () => `<script type="module">${js}</script>`);
 writeFileSync('jogar.html', html); console.log(`jogar.html ${(html.length / 1024).toFixed(0)} KB`);

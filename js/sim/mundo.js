@@ -19,6 +19,7 @@ const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 const sino = (z, c, l) => Math.exp(-((z - c) ** 2) / (2 * l * l));
 
 // Topos: tipo da camada de cima
+export const LOTE = 6, PASSO_LOTE = 8;
 export const T = { GRAMA: 0, TERRA: 1, ROCHA: 2, AREIA: 3, ASFALTO: 4, CALCADA: 5, SECO: 6 };
 
 export class Mundo {
@@ -31,9 +32,9 @@ export class Mundo {
     const naBorda = (z, l, d) => ({ x: Math.round(this.rioX(z) + l * d), z });
     const dentro = (c) => { c.x = Math.max(22, Math.min(NX - 23, c.x)); return c; };
     this.sitios = [
-      { nome: 'Porto Sereno', ...dentro(naBorda(188, lado, 30)), y: 5, r: 19 },
-      { nome: 'Pedra Alta', ...dentro(naBorda(108, -lado, 34)), y: 11, r: 16 },
-      { nome: 'Alto da Serra', ...dentro(naBorda(36, lado, 44)), y: 25, r: 17 },
+      { nome: 'Porto Sereno', ...dentro(naBorda(188, lado, 30)), y: 5, r: 23 },
+      { nome: 'Pedra Alta', ...dentro(naBorda(108, -lado, 34)), y: 11, r: 18.5 },
+      { nome: 'Alto da Serra', ...dentro(naBorda(36, lado, 44)), y: 25, r: 18.5 },
     ];
     for (const s of this.sitios) s.y = Math.round(this.leito(s.z) + s.y);
     const n = NX * NZ;
@@ -64,7 +65,7 @@ export class Mundo {
   altura(x, z) {
     let h = this.alturaF(x, z);
     for (const c of this.sitios) {
-      const d = Math.hypot(x - c.x, z - c.z), t = 1 - sm(c.r, c.r + 11, d);
+      const d = Math.hypot(x - c.x, z - c.z), t = 1 - sm(c.r + 3.5, c.r + 13, d);
       const longeRio = sm(this.larguraRio(z) + 2, this.larguraRio(z) + 8, Math.abs(x - this.rioX(z)));
       h += (c.y - h) * t * longeRio;
     }

@@ -45,7 +45,7 @@ export class MalhaAgua {
         .replace('#include <normal_fragment_maps>', 'normal=normalize(normal+(viewMatrix*vec4(-onda.x,0.,-onda.y,0.)).xyz*(1./(1.+length(vViewPosition)*.006)));');
     };
     this.malha = new THREE.Mesh(g, m); this.malha.frustumCulled = false; this.malha.receiveShadow = true; this.malha.renderOrder = 2; cena.add(this.malha);
-    this.fora(cena); this.atualizar();
+    this.fora(cena); this.quedas(cena); this.atualizar();
   }
   fora(cena) { // rio além do mapa
     const w = this.j.mundo, P = [], N = [], D = [], I = [];
@@ -56,15 +56,36 @@ export class MalhaAgua {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('dado', new THREE.Float32BufferAttribute(D, 4)); g.setIndex(I);
     const m = new THREE.Mesh(g, this.material); m.renderOrder = 2; cena.add(m);
   }
+  quedas(cena) { // lençol das cachoeiras altas
+    const M = 1500, g = this.gq = new THREE.BufferGeometry(); this.qp = new Float32Array(M * 18); this.qu = new Float32Array(M * 12);
+    g.setAttribute('position', new THREE.BufferAttribute(this.qp, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('uv', new THREE.BufferAttribute(this.qu, 2).setUsage(THREE.DynamicDrawUsage));
+    this.uq = { uT: this.u.uT, uLuz: { value: 1 } };
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: this.uq, vertexShader: 'varying vec2 q; void main(){ q=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: 'varying vec2 q; uniform float uT,uLuz; float h(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); } void main(){ vec2 p=floor(vec2(q.x*8.,q.y*3.+uT*14.)); float n=h(vec2(p.x,floor(p.y*.25)))*.6+h(p)*.4; gl_FragColor=vec4(mix(vec3(.32,.55,.66),vec3(.95,.98,1.),n)*uLuz,.55+.4*n); }' }));
+    m.frustumCulled = false; m.renderOrder = 3; cena.add(m); this.pontos = [];
+  }
+  cachoeiras() {
+    const { h } = this.j, { w, fx, fz } = this.j.agua, P = this.qp, U = this.qu; let n = 0; this.pontos.length = 0;
+    const lamina = (x0, z0, x1, z1, a, b, ox, oz) => { if (n >= 1500) return; const k = n * 18, u = n * 12; P.set([x0, a, z0, x1, a, z1, x1 + ox, b, z1 + oz, x0, a, z0, x1 + ox, b, z1 + oz, x0 + ox, b, z0 + oz], k); const s = x0 + z0, d = a - b; U.set([s, 0, s + 1, 0, s + 1, d, s, 0, s + 1, d, s, d], u); n++; if (this.pontos.length < 60) this.pontos.push([(x0 + x1) / 2 + ox * 1.5, b, (z0 + z1) / 2 + oz * 1.5, d]); };
+    for (let z = 1, i = NX; z < NZ - 1; z++) for (let x = 0; x < NX; x++, i++) {
+      if (w[i] < 0.04) continue; const H = h[i] + w[i];
+      if (x < NX - 1 && fx[i] > 0.12) { const q = H - h[i + 1] - w[i + 1]; if (q > 2.2) lamina(x + 1, z, x + 1, z + 1, H, H - q, 0.35, 0); }
+      if (x > 0 && fx[i - 1] < -0.12) { const q = H - h[i - 1] - w[i - 1]; if (q > 2.2) lamina(x, z, x, z + 1, H, H - q, -0.35, 0); }
+      if (fz[i] > 0.12) { const q = H - h[i + NX] - w[i + NX]; if (q > 2.2) lamina(x, z + 1, x + 1, z + 1, H, H - q, 0, 0.35); }
+      if (fz[i - NX] < -0.12) { const q = H - h[i - NX] - w[i - NX]; if (q > 2.2) lamina(x, z, x + 1, z, H, H - q, 0, -0.35); }
+    }
+    this.gq.setDrawRange(0, n * 6); this.gq.attributes.position.needsUpdate = this.gq.attributes.uv.needsUpdate = true;
+  }
   atualizar() {
-    const { h } = this.j, { w, fx, fz } = this.j.agua, VX = NX + 1, { pos, nor, dado, ind } = this, MIN = 0.045;
+    const { h } = this.j, { w, fx, fz, teto, tampa } = this.j.agua, S = (i) => { const H = h[i] + w[i]; return H > teto[i] && H < tampa[i] + 0.05 ? teto[i] - 0.04 : H; }; this.cachoeiras();
+    const VX = NX + 1, { pos, nor, dado, ind } = this, MIN = 0.045;
     let k = 0;
     for (let z = 0; z <= NZ; z++) for (let x = 0; x <= NX; x++) {
       let n = 0, sy = 0, sd = 0, vx = 0, vz = 0, mx = -1e9, mn = 1e9;
       for (let c = 0; c < 4; c++) {
         const a = x - (c & 1), b = z - (c >> 1); if (a < 0 || b < 0 || a >= NX || b >= NZ) continue;
         const i = b * NX + a, d = w[i]; if (d < MIN) continue;
-        const H = h[i] + d; n++; sy += H; sd += d; if (H > mx) mx = H; if (H < mn) mn = H;
+        const H = S(i); n++; sy += H; sd += d; if (H > mx) mx = H; if (H < mn) mn = H;
         const q = d < 0.25 ? 0.25 : d; vx += fx[i] / q; vz += fz[i] / q;
       }
       const v = z * VX + x; if (!n) { dado[v * 4 + 2] = 0; pos[v * 3 + 1] = -5; continue; }

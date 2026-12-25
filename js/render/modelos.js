@@ -9,7 +9,7 @@ class Vox {
   get(x, y, z) { return x < 0 || y < 0 || z < 0 || x >= this.w || y >= this.h || z >= this.d ? 0 : this.v[(y * this.d + z) * this.w + x]; }
   cx(x, y, z, w, h, d, c) { for (let j = 0; j < h; j++) for (let k = 0; k < d; k++) for (let i = 0; i < w; i++) this.set(x + i, y + j, z + k, typeof c === 'function' ? c(x + i, y + j, z + k) : c); return this; }
   // junta faces iguais e devolve geometria centrada em xz, base em y=0
-  geo(esc) {
+  geo(esc, ey = esc) {
     const P = [], N = [], C = [], E = [], I = [], dim = [this.w, this.h, this.d], cor = new THREE.Color();
     for (let ax = 0; ax < 3; ax++) {
       const u = (ax + 1) % 3, v = (ax + 2) % 3, mask = new Int32Array(dim[u] * dim[v]);
@@ -23,7 +23,7 @@ class Vox {
           for (let y = 0; y < h; y++) for (let k = 0; k < w; k++) mask[(b + y) * dim[u] + a + k] = 0;
           const o = [0, 0, 0]; o[ax] = s + (dir > 0 ? 1 : 0); o[u] = a; o[v] = b;
           const q = [[0, 0], [w, 0], [w, h], [0, h]], n = [0, 0, 0]; n[ax] = dir; const i0 = P.length / 3; cor.setHex((c - 1) & 0xffffff);
-          for (const [du, dv] of q) { const t = [...o]; t[u] += du; t[v] += dv; P.push((t[0] - this.w / 2) * esc, t[1] * esc, (t[2] - this.d / 2) * esc); N.push(...n); C.push(cor.r, cor.g, cor.b); E.push((c - 1) & JANELA ? 1 : 0); }
+          for (const [du, dv] of q) { const t = [...o]; t[u] += du; t[v] += dv; P.push((t[0] - this.w / 2) * esc, t[1] * ey, (t[2] - this.d / 2) * esc); N.push(...n); C.push(cor.r, cor.g, cor.b); E.push((c - 1) & JANELA ? 1 : 0); }
           if (dir > 0) I.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3); else I.push(i0, i0 + 2, i0 + 1, i0, i0 + 3, i0 + 2);
           a += w;
         }
@@ -59,14 +59,14 @@ export function materialModelo(noite) { // luz da janela depende da energia que 
 const REBOCO = [0xe9dfcb, 0xd9b48c, 0xc9d3cf, 0xe6c9a8, 0xdfe3e6, 0xc98f6b, 0xb9c4a7, 0xe8d58f];
 const J = 0x31475a | JANELA, TELHA = 0x94563c, VERDE = 0x5d7f36, CIMENTO = 0xb8b4aa;
 function casa(k) {
-  const r = prng(k + 1), m = new Vox(12, 10, 12), p = REBOCO[k % 8], w = 7 + (k % 2), d = 6 + (k % 3), x = 2, z = 2;
+  const r = prng(k + 1), m = new Vox(12, 15, 12), p = REBOCO[k % 8], w = 7 + (k % 2), d = 6 + (k % 3), x = 2, z = 2;
   m.cx(0, 0, 0, 12, 1, 12, (a, b, c) => (r() < 0.12 ? 0x6f9040 : VERDE)).cx(5, 0, 8, 2, 1, 4, 0xa9a294);
-  m.cx(x, 1, z, w, 3, d, p); m.cx(x, 1, z, w, 1, d, 0x8c8272);
-  for (let a = x + 1; a < x + w - 1; a += 2) { m.set(a, 2, z + d - 1, J); m.set(a, 2, z, J); } for (let a = z + 1; a < z + d - 1; a += 2) { m.set(x, 2, a, J); m.set(x + w - 1, 2, a, J); }
-  m.cx(5, 1, z + d - 1, 1, 2, 1, 0x5b3a24);
-  for (let y = 0; y < Math.ceil(d / 2) + 1; y++) m.cx(x - 1, 4 + Math.floor(y * 0.75), z - 1 + y, w + 2, 1, Math.max(1, d + 2 - 2 * y), k % 5 === 4 ? 0x6c6f73 : TELHA);
+  m.cx(x, 1, z, w, 5, d, p); m.cx(x, 1, z, w, 1, d, 0x8c8272);
+  for (let a = x + 1; a < x + w - 1; a += 2) { m.cx(a, 3, z + d - 1, 1, 2, 1, J); m.cx(a, 3, z, 1, 2, 1, J); } for (let a = z + 1; a < z + d - 1; a += 2) { m.cx(x, 3, a, 1, 2, 1, J); m.cx(x + w - 1, 3, a, 1, 2, 1, J); }
+  m.cx(5, 1, z + d - 1, 2, 4, 1, 0x5b3a24);
+  for (let y = 0; y < Math.ceil(d / 2) + 1; y++) m.cx(x - 1, 6 + Math.floor(y * 0.75), z - 1 + y, w + 2, 1, Math.max(1, d + 2 - 2 * y), k % 5 === 4 ? 0x6c6f73 : TELHA);
   if (k % 3 === 0) m.cx(9, 0, 9, 3, 1, 3, 0x3fa9c9); if (k % 2) { m.cx(10, 1, 9, 1, 3, 1, 0x5a4030).cx(9, 4, 8, 3, 2, 3, 0x4c7a30); }
-  if (k % 4 === 1) m.cx(x + 1, 6, z + 2, 2, 2, 2, 0x2f6fb0); // caixa d'água
+  if (k % 4 === 1) m.cx(x + 1, 8, z + 2, 2, 2, 2, 0x2f6fb0); // caixa d'água
   return m;
 }
 function sobrado(k) {
@@ -95,7 +95,7 @@ function torre(k) {
   const r = 3; m.cx(r, H, r, 6, 1, 6, q).cx(4, H + 1, 4, 4, 2, 4, 0x8b9094); if (k % 3 === 0) m.cx(5, H + 3, 5, 1, 7, 1, 0xb9443a); if (k % 3 === 1) m.cx(3, H + 1, 3, 6, 1, 6, q);
   return m;
 }
-export const PREDIOS_GEO = () => [casa, sobrado, predio, torre].map((f) => Array.from({ length: 6 }, (_, k) => f(k).geo(0.25)));
+export const PREDIOS_GEO = () => [casa, sobrado, predio, torre].map((f) => Array.from({ length: 6 }, (_, k) => f(k).geo(0.5, f === casa ? 0.5 : 0.6)));
 
 // árvores: voxel de 2 m
 function arvore(t, k) {
@@ -110,7 +110,7 @@ function arvore(t, k) {
   for (let y = 0; y < 14; y++) for (let x = 0; x < 9; x++) for (let z = 0; z < 9; z++) { const d = Math.hypot((x - 4) / rx, (y - alt - ry) / ry, (z - 4) / rx); if (d < 0.8 || (d < 1.06 && r() < 0.6)) m.set(x, y, z, cor[(y >> 1) % 2]); }
   return m;
 }
-export const ARVORES_GEO = () => [0, 1, 2, 3].map((t) => arvore(t, 0).geo(0.34));
+export const ARVORES_GEO = () => [0, 1, 2, 3].map((t) => arvore(t, 0).geo(0.56));
 
 export function usina(tipo) {
   const m = new Vox(16, 16, 20), c = 0xc9c5ba, f = { kaplan: 0x2e6fa8, francis: 0xc6712b, pelton: 0x3c8a5a }[tipo];
@@ -126,7 +126,7 @@ export const torreLinha = () => {
   const m = new Vox(17, 30, 5), c = 0xaeb4b8;
   for (let y = 0; y < 28; y++) { const a = y < 12 ? Math.round(2 - y / 6) : 0; for (const s of [-1, 1]) for (const q of [-1, 1]) m.set(8 + s * (a || 0.6), y, 2 + q * Math.min(2, a || 0.6), c); if (y % 4 === 0) m.cx(8 - a, y, 2, 2 * a + 1, 1, 1, c); }
   for (const [y, l] of [[18, 7], [23, 5]]) { m.cx(8 - l, y, 2, 2 * l + 1, 1, 1, c); m.set(8 - l, y - 1, 2, 0x4a6b6f).set(8 + l, y - 1, 2, 0x4a6b6f); } m.cx(8, 27, 2, 1, 3, 1, c);
-  return m.geo(0.2);
+  return m.geo(0.34);
 };
 export const eolicaTorre = () => { const m = new Vox(10, 48, 14); m.cx(2, 0, 4, 6, 1, 6, 0xb8b4aa); for (let y = 1; y < 45; y++) { const w = y < 22 ? 4 : 2, o = w === 4 ? 3 : 4; m.cx(o, y, 7 - w / 2, w, 1, w, 0xe9ecee); } m.cx(3, 44, 3, 4, 3, 9, 0xf4f6f7).cx(4, 45, 12, 2, 2, 1, 0xd8dcde); return m.geo(0.25); };
 export const eolicaPas = () => { const s = []; for (let k = 0; k < 3; k++) { const g = new THREE.BoxGeometry(0.42, 5.6, 0.14); g.translate(0, 2.9, 0); g.rotateZ((k * Math.PI * 2) / 3); s.push(g); } return s; };

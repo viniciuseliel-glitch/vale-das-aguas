@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#14202a">
 <title>Vale das Águas</title>
 <link rel="stylesheet" href="css/estilo.css">
+<script src="vendor/peerjs.min.js"></script>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
 </head>
 <body>
@@ -26,7 +27,9 @@
   <aside id="painel" hidden></aside>
   <div id="avisos" aria-live="polite"></div>
   <div id="dicaMouse" hidden></div>
-  <footer id="ferramentas"><div id="opcoes" hidden></div><nav id="barra"></nav></footer>
+  <div id="mira"></div><div id="sub" hidden></div><div id="joy" hidden><span></span></div>
+  <div id="toques"><button id="t-voa">Voar</button><button id="t-quebra">Quebrar</button><button id="t-poe">Colocar</button><button id="t-pula">Pular</button></div>
+  <footer id="ferramentas"><div id="opcoes" hidden></div><nav id="barra"></nav><div id="linhaMao"><button id="b-obras" title="Obras (B)">Obras</button><div id="mao"></div><button id="b-vista" title="Trocar entre personagem e mapa (M)">Mapa</button></div><div id="nomeItem"></div></footer>
 </div>
 <div id="menu">
   <div class="cartao">
@@ -34,15 +37,26 @@
     <p class="sub">Barre o rio, gere energia e veja as cidades crescerem.</p>
     <button id="mn-cont" class="forte" hidden>Continuar</button>
     <button id="mn-novo">Novo vale</button>
+    <div class="linha"><label for="mn-nome">Seu nome</label><input id="mn-nome" maxlength="16" autocomplete="off" spellcheck="false"></div>
+    <div class="linha"><span class="rot">Colete</span><div id="mn-cores"></div></div>
+    <fieldset id="mn-rede"><legend>Jogar com amigos</legend>
+      <button id="mn-abrir">Abrir meu vale para amigos</button>
+      <div id="mn-sala" hidden><p>Código da sala: <b id="mn-cod"></b></p><div class="linha"><button id="mn-copia">Copiar link</button><button id="mn-fecha">Fechar sala</button></div></div>
+      <div class="linha" id="mn-entra"><input id="mn-codigo" placeholder="Código" maxlength="6" autocomplete="off" aria-label="Código da sala"><button id="mn-ir">Entrar</button></div>
+      <p id="mn-st" role="status"></p>
+    </fieldset>
     <div class="linha"><label for="mn-q">Qualidade</label><select id="mn-q"><option value="alta">Alta</option><option value="media">Média</option><option value="baixa">Baixa</option></select></div>
     <div class="linha"><label for="mn-v">Volume</label><input id="mn-v" type="range" min="0" max="1" step="0.05"></div>
     <details><summary>Como jogar</summary>
       <ul>
-        <li><b>Câmera:</b> arraste para mover, botão direito para girar, roda para aproximar. No celular, dois dedos giram e aproximam. Teclas WASD e Q/E também.</li>
-        <li><b>Potência</b> = queda × vazão. Barragem alta dá queda; reservatório cheio garante vazão na seca.</li>
-        <li><b>Terra</b> é barata, mas se a água passar por cima ela se rompe. Faça vertedouro antes do verão.</li>
-        <li><b>Verão enche, inverno seca.</b> O rio cai a um quinto entre janeiro e agosto.</li>
-        <li><b>Teclas:</b> 1 a 8 ferramentas, espaço pausa, Enter constrói, Esc cancela.</li>
+        <li><b>Andar:</b> WASD e mouse. Espaço pula, Shift corre, V troca a câmera. Espaço duas vezes (ou F) voa; C desce.</li>
+        <li><b>Blocos:</b> botão esquerdo quebra, direito coloca. Números ou a roda trocam de bloco. O que você quebra vai para a mochila.</li>
+        <li><b>Obras (B):</b> barragem, vertedouro, turbina e linha. Mire e clique. Na barragem, a roda muda a altura e o clique constrói. Fique perto: com você ajudando, a obra anda mais rápido.</li>
+        <li><b>Túnel:</b> marque a entrada e a saída na encosta. <b>Comporta</b> fecha túnel ou canal. <b>Sirene</b> avisa quando a água passa da marca.</li>
+        <li><b>Mapa (M):</b> visão de cima para planejar e inspecionar.</li>
+        <li><b>Turbina</b> funciona também em parede feita à mão: basta água alta de um lado e saída baixa do outro.</li>
+        <li><b>Terra</b> se rompe se a água passar por cima. Faça vertedouro antes do verão.</li>
+        <li><b>Celular:</b> dedo esquerdo anda, direito olha, botões quebram e colocam.</li>
       </ul></details>
   </div>
 </div>

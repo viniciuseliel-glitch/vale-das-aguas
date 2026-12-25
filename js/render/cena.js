@@ -9,6 +9,7 @@ import { NX, NZ, idx, hash2 } from '../sim/mundo.js';
 import { Terreno, texturas, materialVoxel } from './terreno.js';
 import { MalhaAgua } from './agua-malha.js';
 import * as M from './modelos.js';
+import { Bonecos } from './bonecos.js';
 
 export const QUALIDADES = {
   baixa: { px: 1, sombra: 0, bloom: false, arv: 0.45, msaa: 0 },
@@ -28,9 +29,9 @@ export class Cena {
     this.sol = new THREE.DirectionalLight(0xffffff, 3); this.sol.castShadow = true; this.c.add(this.sol, this.sol.target);
     this.sol.shadow.bias = -0.0004; this.sol.shadow.normalBias = 0.12; this.hemi = new THREE.HemisphereLight(0xbfd9f2, 0x6b5a40, 0.5); this.c.add(this.hemi);
     this.noite = { value: 0 }; this.ceu(); this.chuva();
-    this.matT = materialVoxel(texturas(r.capabilities.getMaxAnisotropy())); this.matM = M.materialModelo(this.noite);
+    this.tex = texturas(r.capabilities.getMaxAnisotropy()); this.matT = materialVoxel(this.tex, this.noite); this.matM = M.materialModelo(this.noite);
     this.pmrem = new THREE.PMREMGenerator(r); this.tAmb = -99;
-    this.eixoComporta = null; this.montar(jogo); this.definirQualidade(qualidade);
+    this.pe = null; this.c.add(this.cam); this.luzes = Array.from({ length: 4 }, () => { const l = new THREE.PointLight(0xffb45e, 0, 16, 1.6); this.c.add(l); return l; }); this.bonecos = new Bonecos(this); this.montar(jogo); this.definirQualidade(qualidade);
     addEventListener('resize', () => this.tamanho());
   }
   montar(j) { // também usado ao trocar de jogo
@@ -81,7 +82,7 @@ export class Cena {
     this.sol.color.setRGB(1, 0.95, 0.86).lerp(new THREE.Color(1, 0.52, 0.24), baixo * 0.75); if (lua) this.sol.color.setRGB(0.55, 0.7, 1);
     this.sol.intensity = lua ? 1.5 * THREE.MathUtils.smoothstep(-d.y, 0.02, 0.25) : 3.4 * THREE.MathUtils.smoothstep(d.y, -0.02, 0.2) * (1 - nub * 0.75);
     this.hemi.intensity = 0.85 - 0.3 * dia; this.hemi.color.setRGB(0.3, 0.42, 0.68).lerp(new THREE.Color(0.75, 0.85, 0.95), dia);
-    const R = Math.min(130, 30 + k * 0.75), t = this.ctrl.target, s = this.sol.shadow.camera, passo = 2 * R / 1024;
+    const R = Math.min(130, (this.pe ? 52 : 30) + k * 0.75), t = this.ctrl.target, s = this.sol.shadow.camera, passo = 2 * R / 1024;
     if (this.R !== R) { s.left = s.bottom = -R; s.right = s.top = R; s.near = 1; s.far = 420; s.updateProjectionMatrix(); this.R = R; }
     this.sol.target.position.set(Math.round(t.x / passo) * passo, t.y, Math.round(t.z / passo) * passo); this.sol.position.copy(this.sol.target.position).addScaledVector(dir, 200);
     if (Math.abs(j.t - this.tAmb) > 1.2) { this.tAmb = j.t; const v = this.pmrem.fromScene(this.cenaAmb, 0, 0.1, 100); this.c.environment = v.texture; this.rtAmb?.dispose(); this.rtAmb = v; }
@@ -99,12 +100,12 @@ export class Cena {
     lista.forEach((o, i) => { q.setFromAxisAngle(Y, o.r || 0); t.compose(new V(o.x, o.y, o.z), q, new V(o.s || 1, o.s || 1, o.s || 1)); m.setMatrixAt(i, t); l[i] = o.luz ?? 1; });
     g.setAttribute('luz', new THREE.InstancedBufferAttribute(l, 1)); m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); return m;
   }
-  limpar(g) { for (const o of [...g.children]) { g.remove(o); o.geometry?.dispose(); o.dispose?.(); } }
+  limpar(g) { for (const o of [...g.children]) { g.remove(o); if (o.isGroup) o.children[0]?.geometry?.dispose(); o.geometry?.dispose(); o.dispose?.(); } }
   sincronizar() {
     const j = this.j;
     if (this.vA !== j.versaoArvores && !(this.esperaA > performance.now())) {
       this.vA = j.versaoArvores; this.esperaA = performance.now() + 700; this.limpar(this.arvG); const f = QUALIDADES[this.q || 'alta'].arv, l = [[], [], [], []], lg = [[], [], [], []];
-      j.mundo.arvores.forEach((a, k) => { if (!j.morta[k] && hash2(a.x, a.z, 77) < f) l[a.t].push({ x: a.x + 0.5, y: j.h[a.i], z: a.z + 0.5, r: a.rot * Math.PI / 2, s: a.esc }); });
+      j.mundo.arvores.forEach((a, k) => { if (!j.morta[k] && hash2(a.x, a.z, 77) < f) l[a.t].push({ x: a.x + 0.5, y: j.mundo.base[a.i], z: a.z + 0.5, r: a.rot * Math.PI / 2, s: a.esc }); });
       for (const a of this.terreno.arvoresLonge) if (hash2(a.x, a.z, 77) < f) lg[a.t].push({ x: a.x, y: a.y, z: a.z, r: a.rot * Math.PI / 2, s: a.esc * 1.2 });
       l.forEach((q, t) => { const m = this.inst(this.geoA[t], q); if (m) this.arvG.add(m); }); lg.forEach((q, t) => { const m = this.inst(this.geoA[t], q); if (m) { m.castShadow = false; this.arvG.add(m); } });
     }
@@ -116,7 +117,7 @@ export class Cena {
     // terreno embaixo das comportas é desenhado na soleira
     const s = new Map(); for (const c of j.comportas) for (const i of c.eixo) s.set(i, c.soleira);
     for (const i of new Set([...s.keys(), ...this.terreno.soleiras.keys()])) if (s.get(i) !== this.terreno.soleiras.get(i)) j.sujar(i); this.terreno.soleiras = s;
-    const grupos = new Map(); for (const c of j.cidades) for (const l of c.lotes) { const k = l.t * 6 + (l.v % 6); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push({ x: l.x + 1.5, y: c.y, z: l.z + 1.5, r: Math.floor(l.v / 3) * Math.PI / 2, c, luz: 0 }); }
+    const grupos = new Map(); for (const c of j.cidades) for (const l of c.lotes) { const k = l.t * 6 + (l.v % 6); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push({ x: l.x + 3, y: c.y, z: l.z + 3, r: Math.floor(l.v / 3) * Math.PI / 2, c, luz: 0 }); }
     for (const [k, l] of grupos) { const m = por(this.inst(this.geoP[(k / 6) | 0][k % 6], l)); this.predios.push({ m, l }); }
     this.gU ||= { kaplan: M.usina('kaplan'), francis: M.usina('francis'), pelton: M.usina('pelton') };
     for (const t of Object.keys(this.gU)) por(this.inst(this.gU[t], j.turbinas.filter((u) => u.tipo === t).map((u) => ({ x: u.x, y: u.y, z: u.z, r: u.rot }))));
@@ -127,9 +128,21 @@ export class Cena {
     for (const r of eol) { const o = new THREE.Group(); for (const q of g[4]) { const m = new THREE.Mesh(q, this.matPa); m.castShadow = true; o.add(m); } o.position.set(r.x + 0.5, r.y + 11.5, r.z + 2.2); this.objs.add(o); this.rotores.push(o); }
     por(this.inst(g[5], j.renovaveis.filter((r) => r.tipo === 'solar').map((r) => ({ x: r.x + 0.5, y: r.y, z: r.z + 0.5 }))));
     por(this.inst(g[6], j.barragens.filter((b) => b.obra).map((b) => ({ x: b.a.x + b.ux * 3, y: b.crista - 3, z: b.a.z + b.uz * 3, r: Math.atan2(-b.uz, b.ux) }))));
-    this.linhas(por, g[2]);
+    this.linhas(por, g[2]); this.comportasESirenes();
   }
-  chao(x, z) { x = Math.max(0, Math.min(NX - 1, Math.round(x))); z = Math.max(0, Math.min(NZ - 1, Math.round(z))); return this.j.h[idx(x, z)]; }
+  comportasESirenes() {
+    const j = this.j, geo = new THREE.BoxGeometry(1, 1, 1), mat = this.matE ||= { aco: new THREE.MeshStandardMaterial({ color: 0x5d7480, roughness: 0.55, metalness: 0.5 }), faixa: new THREE.MeshStandardMaterial({ color: 0xe0a92a, roughness: 0.7 }), branco: new THREE.MeshStandardMaterial({ color: 0xe9ecec, roughness: 0.7 }), verm: new THREE.MeshStandardMaterial({ color: 0xc23a2c, roughness: 0.6 }), luz: new THREE.MeshStandardMaterial({ color: 0xff3a20, emissive: 0xff2a10, emissiveIntensity: 5 }) };
+    const cx = (m, x, y, z, w, h, d, g = this.objs) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.scale.set(w, h, d); o.castShadow = o.receiveShadow = true; g.add(o); return o; }; this.folhas = []; this.luzS = [];
+    for (const a of j.adufas) {
+      const ex = a.dir[0] ? 0.3 : 1, ez = a.dir[0] ? 1 : 0.3; for (const c of a.cel) { const x = c.i % NX + 0.5, z = ((c.i / NX) | 0) + 0.5, h = c.t - c.c, g = new THREE.Group(); cx(mat.aco, 0, h / 2, 0, ex, h, ez, g); for (let k = 0; k < h; k++) cx(mat.aco, 0, k + 0.5, 0, a.dir[0] ? 0.46 : 1, 0.14, a.dir[0] ? 1 : 0.46, g); cx(mat.faixa, 0, 0.12, 0, a.dir[0] ? 0.36 : 1, 0.24, a.dir[0] ? 1 : 0.36, g); g.position.set(x, c.c, z); this.objs.add(g); this.folhas.push({ g, a, c }); }
+      const m = a.cel.reduce((s, c) => Math.max(s, c.t), 0); if (!a.cel.some((c) => j.oco(c.i) && j.vox.has(c.i))) { const n = a.cel.length / 2 + 0.15; for (const s of [-1, 1]) cx(mat.faixa, a.x + 0.5 + (a.dir[0] ? 0 : s * n), m + a.alt / 2, a.z + 0.5 + (a.dir[0] ? s * n : 0), 0.35, a.alt + 1, 0.35); cx(mat.faixa, a.x + 0.5, m + a.alt + 0.5, a.z + 0.5, a.dir[0] ? 0.5 : n * 2 + 0.35, 0.4, a.dir[0] ? n * 2 + 0.35 : 0.5); }
+    }
+    for (const s of j.sirenes) {
+      const x = s.x + 0.5, z = s.z + 0.5; cx(mat.branco, x, s.y + 1.7, z, 0.18, 3.4, 0.18); for (const d of [-1, 1]) { cx(mat.faixa, x + d * 0.35, s.y + 3.1, z, 0.42, 0.3, 0.3); cx(mat.faixa, x + d * 0.62, s.y + 3.1, z, 0.16, 0.5, 0.5); } this.luzS.push({ m: cx(mat.verm, x, s.y + 3.6, z, 0.34, 0.34, 0.34), s });
+      const X = s.sx + 0.5, Z = s.sz + 0.5, n = Math.max(3, Math.ceil(s.limite - s.fundo) + 1); for (let k = 0; k < Math.min(n, 60); k++) cx(k % 2 ? mat.verm : mat.branco, X, s.fundo + k + 0.5, Z, 0.24, 1, 0.12); s._marca = cx(mat.faixa, X, s.limite, Z, 0.9, 0.14, 0.3); this.luzS.at(-1).marca = s._marca; delete s._marca;
+    }
+  }
+  chao(x, z) { x = Math.max(0, Math.min(NX - 1, Math.round(x))); z = Math.max(0, Math.min(NZ - 1, Math.round(z))); return this.j.topoDe(idx(x, z)); }
   linhas(por, geo) {
     const j = this.j, torres = [], P = [];
     for (const l of j.linhas) {
@@ -138,7 +151,7 @@ export class Cena {
       const a = borda(A, B), b = borda(B, A), d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(d / 15)), r = Math.atan2(b.x - a.x, b.z - a.z), pts = [];
       for (let k = 0; k <= n; k++) { const x = a.x + (b.x - a.x) * k / n, z = a.z + (b.z - a.z) * k / n, y = (k === 0 && a.y) || (k === n && b.y) || this.chao(x, z); torres.push({ x, y, z, r }); pts.push([x, y, z]); }
       const cx = Math.cos(r), cz = -Math.sin(r);
-      for (let k = 0; k < n; k++) for (const [o, h] of [[-1.4, 3.4], [1.4, 3.4], [-1, 4.4], [1, 4.4]]) {
+      for (let k = 0; k < n; k++) for (const [o, h] of [[-2.4, 5.8], [2.4, 5.8], [-1.7, 7.5], [1.7, 7.5]]) {
         const p = pts[k], q = pts[k + 1], at = (t) => [p[0] + (q[0] - p[0]) * t + cx * o, p[1] + (q[1] - p[1]) * t + h - 4 * t * (1 - t) * 1.1, p[2] + (q[2] - p[2]) * t + cz * o];
         for (let s = 0; s < 8; s++) P.push(...at(s / 8), ...at((s + 1) / 8));
       }
@@ -149,12 +162,12 @@ export class Cena {
 
   // ───────── prévias
   limparPrevia() { this.limpar(this.previa); }
-  colunas(cel, cor, op = 0.5) { // cel: [{x,z,y0,y1}]
-    if (!cel.length) return; const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: cor, transparent: true, opacity: op, depthWrite: false, fog: false }), cel.length), t = new THREE.Matrix4();
+  colunas(cel, cor, op = 0.5, atras = false) { // cel: [{x,z,y0,y1}]
+    if (!cel.length) return; const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: cor, transparent: true, opacity: op, depthWrite: false, depthTest: !atras, fog: false }), cel.length), t = new THREE.Matrix4();
     cel.forEach((c, i) => { const h = Math.max(0.1, c.y1 - c.y0); t.makeScale(1.01, h, 1.01).setPosition(c.x + 0.5, c.y0 + h / 2 + 0.03, c.z + 0.5); m.setMatrixAt(i, t); }); m.frustumCulled = false; m.renderOrder = 4; this.previa.add(m);
   }
   previaBarragem(p) {
-    this.limparPrevia(); const h = this.j.h; this.colunas(p.celulas.map((c) => ({ x: c.i % NX, z: (c.i / NX) | 0, y0: h[c.i], y1: c.alvo })), p.erro ? 0xe5533d : 0xf2b544, 0.55);
+    this.limparPrevia(); const h = { get: (i) => this.j.topoDe(i) }; this.colunas(p.celulas.map((c) => ({ x: c.i % NX, z: (c.i / NX) | 0, y0: h.get(c.i), y1: c.alvo })), p.erro ? 0xe5533d : 0xf2b544, 0.55);
     this.colunas(p.alagadas.map((i) => ({ x: i % NX, z: (i / NX) | 0, y0: p.nivel - 0.1, y1: p.nivel })), 0x2f9be8, 0.42);
     for (const q of [p.a, p.b]) this.marca(q.x, q.z, 0xffffff);
   }
@@ -162,25 +175,36 @@ export class Cena {
   anel(x, z, r, cor) { const m = new THREE.Mesh(new THREE.RingGeometry(r, r + 0.5, 48), new THREE.MeshBasicMaterial({ color: cor, transparent: true, opacity: 0.85, depthTest: false, fog: false, side: 2 })); m.rotation.x = -Math.PI / 2; m.position.set(x + 0.5, this.chao(x, z) + 1, z + 0.5); m.renderOrder = 4; this.previa.add(m); }
 
   // ───────── toque/clique: anda pelo raio até bater em uma coluna
-  mirar(px, py) {
-    const n = new THREE.Vector2(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2), rc = this.rc ||= new THREE.Raycaster(); rc.setFromCamera(n, this.cam); const { origin: o, direction: d } = rc.ray, h = this.j.h;
-    let t = d.y < 0 ? Math.max(0, (98 - o.y) / d.y) : 0;
-    for (; t < 700; t += 0.2) { const y = o.y + d.y * t; if (y < 0) return null; const x = Math.floor(o.x + d.x * t), z = Math.floor(o.z + d.z * t); if (x < 0 || z < 0 || x >= NX || z >= NZ) continue; if (y <= h[idx(x, z)]) return { x, z, y: h[idx(x, z)] }; }
+  mirar(px, py, de = 0) {
+    const n = new THREE.Vector2(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2), rc = this.rc ||= new THREE.Raycaster(); rc.setFromCamera(n, this.cam); const { origin: o, direction: d } = rc.ray, j = this.j;
+    let t = Math.max(de, d.y < 0 ? (98 - o.y) / d.y : 0);
+    for (; t < 700; t += 0.2) { const y = o.y + d.y * t; if (y < 0) return null; const x = Math.floor(o.x + d.x * t), z = Math.floor(o.z + d.z * t); if (x < 0 || z < 0 || x >= NX || z >= NZ) continue; const h = j.topoDe(idx(x, z)); if (y <= h) return { x, z, y: h, py: Math.max(1, Math.min(h - 1, Math.floor(y))) }; }
     return null;
   }
   tela(x, y, z) { const v = new V(x, y, z).project(this.cam); return v.z > 1 ? null : { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }; }
-  irPara(x, z) { const y = this.chao(x, z), d = this.cam.position.clone().sub(this.ctrl.target); this.voo = { alvo: new V(x, y, z), d: d.setLength(Math.min(d.length(), 75)) }; }
+  modoPe(jogador) { // liga ou desliga a câmera do personagem
+    this.pe = jogador; this.ctrl.enabled = !jogador; this.cam.near = jogador ? 0.12 : 1; this.cam.fov = jogador ? 68 : 42; this.cam.updateProjectionMatrix(); this.voo = null;
+    if (!jogador) { const t = this.ctrl.target; this.cam.position.set(t.x + 26, t.y + 46, t.z + 52); }
+  }
+  lampadas() { // as 4 lâmpadas mais próximas iluminam de verdade
+    if (!(performance.now() > (this.tL || 0))) return; this.tL = performance.now() + 500; const t = this.ctrl.target, l = [];
+    for (const [i, m] of this.j.vox) { const x = i % NX, z = (i / NX) | 0; if (Math.abs(x - t.x) < 40 && Math.abs(z - t.z) < 40) for (const [y, b] of m) if (b === 9) l.push([Math.hypot(x - t.x, y - t.y, z - t.z), x, y, z]); }
+    l.sort((a, b) => a[0] - b[0]); this.luzes.forEach((p, k) => { const q = l[k]; p.intensity = q ? 5 + 34 * this.noite.value : 0; if (q) p.position.set(q[1] + 0.5, q[2] + 1.4, q[3] + 0.5); });
+  }
+  irPara(x, z) { if (this.pe) return; const y = this.chao(x, z), d = this.cam.position.clone().sub(this.ctrl.target); this.voo = { alvo: new V(x, y, z), d: d.setLength(Math.min(d.length(), 75)) }; }
 
   quadro(tempo, dt, simulou) {
     const j = this.j; if (this.voo) { const k = 1 - Math.exp(-dt * 5); this.ctrl.target.lerp(this.voo.alvo, k); this.cam.position.lerp(this.voo.alvo.clone().add(this.voo.d), k); if (this.ctrl.target.distanceTo(this.voo.alvo) < 0.4) this.voo = null; }
-    this.ctrl.update(); const t = this.ctrl.target; const px = THREE.MathUtils.clamp(t.x, 0, NX), pz = THREE.MathUtils.clamp(t.z, 0, NZ); this.cam.position.x += px - t.x; this.cam.position.z += pz - t.z; t.x = px; t.z = pz;
-    const chao = this.chao(this.cam.position.x, this.cam.position.z) + 3; if (this.cam.position.y < chao) this.cam.position.y = chao;
-    this.terreno.atualizar(); this.sincronizar(); if (simulou) this.agua.atualizar();
+    if (this.pe) this.ctrl.target.copy(this.pe.pos); else this.ctrl.update(); const t = this.ctrl.target; if (!this.pe) { const px = THREE.MathUtils.clamp(t.x, 0, NX), pz = THREE.MathUtils.clamp(t.z, 0, NZ); this.cam.position.x += px - t.x; this.cam.position.z += pz - t.z; t.x = px; t.z = pz;
+    const chao = this.chao(this.cam.position.x, this.cam.position.z) + 3; if (this.cam.position.y < chao) this.cam.position.y = chao; }
+    this.bonecos.quadro(dt, simulou); this.lampadas(); this.terreno.atualizar(); this.sincronizar(); if (simulou) this.agua.atualizar();
     this.agua.u.uT.value = tempo; this.agua.u.uBarro.value += (Math.min(0.75, Math.max(0, (j.agua.vazao - 55) / 90)) - this.agua.u.uBarro.value) * 0.01;
     this.uR.uT.value = tempo; this.uR.f.value += (j.chovendo - this.uR.f.value) * 0.03; this.gotas.visible = this.uR.f.value > 0.02; this.gotas.position.copy(this.cam.position).lerp(t, 0.35);
     this.luz(tempo); this.domo.position.copy(this.cam.position);
     for (const { m, l } of this.predios) { const a = m.geometry.attributes.luz; let mudou = false; l.forEach((o, i) => { const v = o.c.ligada ? (o.c.atendida > 0.97 ? 1 : o.c.atendida * (hash2(o.x, o.z, 1) < o.c.atendida ? 1 : 0)) : 0.1; if (Math.abs(a.array[i] - v) > 0.01) { a.array[i] = v; mudou = true; } }); if (mudou) a.needsUpdate = true; }
     for (const { m, c } of this.paineis) m.position.y = c.soleira + 0.05 + c.abertura * 4.2;
+    for (const { g, a, c } of this.folhas || []) g.position.y = c.c + a.abertura * (c.t - c.c) * 0.97;
+    for (const { m, s, marca } of this.luzS || []) { m.material = s.ativa && Math.floor(tempo * 3) % 2 ? this.matE.luz : this.matE.verm; marca.position.y = s.limite; }
     for (const r of this.rotores) r.rotation.z -= dt * j.vento * 3.2;
     this.r.info.reset(); if (this.comp) this.comp.render(dt); else this.r.render(this.c, this.cam);
   }

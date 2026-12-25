@@ -12,7 +12,16 @@ Formato: `- [ ] (área) tarefa — como saber que ficou pronto`. `[x]` feito, co
 - [x] (interface) ferramentas, painéis, gráficos, celular 375×812 — barragem, turbina, linha e vertedouro feitos com cliques no navegador
 - [x] (interface) publicado no GitHub Pages em 2026-12-25 — https://viniciuseliel-glitch.github.io/vale-das-aguas/ responde 200
 
+- [x] (mundo) blocos em 3D, túneis e construções suspensas — grupo `blocos` em `tests/sim.test.mjs`
+- [x] (agua) impulso, pressão em dutos, vasos comunicantes e cachoeiras — grupo `fisica`: os dois lados igualam, erro 0,000
+- [x] (engenharia) ferramenta de túnel, comporta avulsa com automático, sirene com régua — grupo `equipamentos`
+- [x] (interface) personagem com colisão, nado, voo, mochila, toque — testado no navegador, 13 ms por quadro na alta
+- [x] (rede) multiplayer com sala e link — grupo `rede` (23 KB/s por convidado) e duas abas ligadas por PeerJS
+
 ## Pendente
+- [ ] (rede) testar entre duas casas e em rede de celular — entrar em menos de 10 s; se falhar em 4G, avaliar servidor TURN
+- [ ] (engenharia) bomba d'água e escada de peixes — a bomba sobe água gastando energia da rede
+- [ ] (interface) conversa rápida entre jogadores — mensagem aparece sobre o personagem
 - [ ] (interface) testar em um celular de verdade — 30 fps ou mais na qualidade média, toque confortável
 - [ ] (interface) guia visual na primeira partida, com marcador na garganta — jogador novo fecha a primeira barragem em menos de 2 min
 - [ ] (engenharia) usina reversível: bombeia de dia com solar, gera no pico — teste mostra a água subindo e a energia sobrando no pico

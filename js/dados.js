@@ -40,7 +40,22 @@ export const RENOVAVEIS = {
   eolica: { nome: 'Torre eólica', custo: 18, mw: 6, nivel: 3, dica: 'Rende mais no alto e na estação seca.' },
 };
 
-export const CUSTO = { vertedouro: 6, linha: 0.09, linhaFixa: 1, escavar: 0.02, aterrar: 0.02 };
+// Blocos que o personagem quebra e coloca. preco = R$ mi quando a mochila não tem; dureza = segundos para quebrar.
+export const BLOCOS = [null,
+  { nome: 'Terra', preco: 0.012, dureza: 0.25, ero: 1.2 }, { nome: 'Pedra', preco: 0.025, dureza: 0.55, ero: 0.2 },
+  { nome: 'Concreto', preco: 0.07, dureza: 0.8, ero: 0 }, { nome: 'Tronco', preco: 0.03, dureza: 0.4, ero: 0 },
+  { nome: 'Tábua', preco: 0.02, dureza: 0.35, ero: 0 }, { nome: 'Tijolo', preco: 0.04, dureza: 0.6, ero: 0 },
+  { nome: 'Vidro', preco: 0.05, dureza: 0.15, ero: 0 }, { nome: 'Areia', preco: 0.012, dureza: 0.2, ero: 1.8 },
+  { nome: 'Lâmpada', preco: 0.06, dureza: 0.15, ero: 0 },
+  null, { nome: 'Grama', preco: 0.012, dureza: 0.25, ero: 1.2 }]; // 10 é o balde na barra; 11 só nasce de grama suspensa sobre escavação
+export const MOCHILA = { 1: 64, 2: 64, 3: 16, 4: 16, 5: 64, 6: 32, 7: 32, 8: 16, 9: 12 };
+
+// Túneis: l = largura, h = altura, em blocos. A água corre dentro deles sob pressão.
+export const TUNEIS = {
+  galeria: { nome: 'Galeria', l: 1, h: 2, dica: 'Passagem estreita, para pessoas ou pouca água.' },
+  adutora: { nome: 'Túnel de desvio', l: 3, h: 3, dica: 'Desvia o rio por dentro da montanha. Ponha uma comporta para controlar.' },
+};
+export const CUSTO = { tunel: 0.015, adufa: 1, adufaArea: 0.2, sirene: 0.8,  vertedouro: 6, linha: 0.09, linhaFixa: 1, escavar: 0.02, aterrar: 0.02 };
 
 // Pico às 19h, vale de madrugada (curva de carga típica).
 export const CARGA = [0.62, 0.58, 0.56, 0.55, 0.57, 0.64, 0.76, 0.88, 0.95, 1.0, 1.02, 1.03,
@@ -48,10 +63,10 @@ export const CARGA = [0.62, 0.58, 0.56, 0.55, 0.57, 0.64, 0.76, 0.88, 0.95, 1.0,
 
 // Cada tipo de prédio: quantas pessoas cabem e a partir de que população aparece.
 export const PREDIOS = [
-  { nome: 'casa', cap: 160, pop: 0 },
-  { nome: 'sobrado', cap: 520, pop: 5000 },
-  { nome: 'predio', cap: 2200, pop: 16000 },
-  { nome: 'torre', cap: 7500, pop: 60000 },
+  { nome: 'casa', cap: 440, pop: 0 },
+  { nome: 'sobrado', cap: 1400, pop: 5000 },
+  { nome: 'predio', cap: 6000, pop: 16000 },
+  { nome: 'torre', cap: 20000, pop: 60000 },
 ];
 export const ERAS = [
   { pop: 0, nome: 'Vila', kw: 0.9 },
@@ -69,13 +84,16 @@ export const NIVEL_ABRE = {
 };
 
 export const MISSOES = [
-  { id: 'represa', txt: 'Feche a garganta do rio com uma barragem', dica: 'Ferramenta Barragem: clique numa margem alta e depois na outra. O azul mostra até onde a água vai chegar.', premio: 5, feito: (j) => j.barragens.some((b) => b.pronta) },
+  { id: 'blocos', txt: 'Coloque 10 blocos com seu personagem', dica: 'Segure o botão esquerdo para quebrar, use o direito para colocar. Números trocam de bloco.', toque: 'Mire com o dedo direito e use os botões Quebrar e Colocar. Toque num bloco da barra para trocar.', premio: 3, feito: (j) => j.blocosPostos >= 10 },
+  { id: 'represa', txt: 'Feche a garganta do rio com uma barragem', dica: 'Aperte B e escolha Barragem: marque uma margem alta e depois a outra. Fique perto para a obra andar mais rápido.', premio: 5, feito: (j) => j.turbinas.length > 0 || j.barragens.some((b) => b.pronta) },
   { id: 'turbina', txt: 'Instale uma turbina Kaplan na barragem', dica: 'Escolha a turbina e clique na parte mais funda da barragem, onde passava o rio.', premio: 5, feito: (j) => j.turbinas.length > 0 },
   { id: 'linha', txt: 'Leve energia até uma cidade', dica: 'Ferramenta Linha: clique na usina e depois na cidade.', premio: 8, feito: (j) => j.cidades.some((c) => c.atendida > 0.5) },
   { id: 'vertedouro', txt: 'Construa um vertedouro', dica: 'É por ele que a cheia passa sem destruir a barragem. Clique em cima da barragem.', premio: 6, feito: (j) => j.comportas.length > 0 },
+  { id: 'sirene', txt: 'Instale uma sirene de nível', dica: 'Ferramenta Sirene, na margem do rio ou do lago. Ela toca quando a água passa da marca e reduz o prejuízo se a cidade alagar.', premio: 3, feito: (j) => j.sirenes.length > 0 },
   { id: 'pop7', txt: 'Alcance 7.000 pessoas com luz', dica: 'Cidade sem apagão cresce sozinha. Mais turbinas, mais gente.', premio: 15, feito: (j) => j.popLuz() >= 7000 },
   { id: 'duas', txt: 'Ligue uma segunda cidade', dica: 'Linhas também ligam cidade com cidade.', premio: 15, feito: (j) => j.cidades.filter((c) => c.atendida > 0.5).length >= 2 },
   { id: 'mw25', txt: 'Gere 25 MW ao mesmo tempo', dica: 'Mais queda ou mais água: a potência é o produto das duas.', premio: 20, feito: (j) => j.geracao >= 25 },
+  { id: 'tunel', txt: 'Cave um túnel e feche com uma comporta', dica: 'Ferramenta Túnel: marque a entrada e a saída na encosta. Depois ponha a Comporta dentro dele.', premio: 12, feito: (j) => j.adufas.length > 0 },
   { id: 'pop30', txt: 'Alcance 30.000 pessoas com luz', dica: 'Uma segunda barragem rio acima usa a mesma água duas vezes.', premio: 30, feito: (j) => j.popLuz() >= 30000 },
   { id: 'tres', txt: 'Ligue as três cidades', dica: 'A do planalto fica longe: conte o custo da linha.', premio: 30, feito: (j) => j.cidades.filter((c) => c.atendida > 0.5).length >= 3 },
   { id: 'pop100', txt: 'Alcance 100.000 pessoas com luz', dica: 'Solar de dia e vento na seca poupam água para o pico.', premio: 60, feito: (j) => j.popLuz() >= 100000 },
