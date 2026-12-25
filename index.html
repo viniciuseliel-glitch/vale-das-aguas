@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14202a">
+<title>Vale das Águas</title>
+<link rel="stylesheet" href="css/estilo.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+</head>
+<body>
+<canvas id="cena"></canvas>
+<div id="rotulos"></div>
+<div id="hud" hidden>
+  <header id="topo">
+    <div class="dado" title="Dinheiro da companhia"><b id="v-din"></b><i id="v-rec"></i></div>
+    <button class="dado" id="b-graf" title="Abrir gráficos de operação"><b id="v-mw"></b><i>gerando / consumo</i><span class="barra"><span id="v-barra"></span></span></button>
+    <div class="dado" title="Vazão natural do rio"><b id="v-rio"></b><i id="v-riot"></i></div>
+    <div class="dado" title="Pessoas com energia"><b id="v-pop"></b><i>pessoas com luz</i></div>
+    <div class="dado" id="d-data"><b id="v-data"></b><i id="v-hora"></i></div>
+    <div id="vel" role="group" aria-label="Velocidade"></div>
+    <button id="b-menu" aria-label="Menu">Menu</button>
+  </header>
+  <section id="missao"><small id="m-tit"></small><p id="m-txt"></p><p id="m-dica"></p></section>
+  <canvas id="graf" width="560" height="230" hidden></canvas>
+  <aside id="painel" hidden></aside>
+  <div id="avisos" aria-live="polite"></div>
+  <div id="dicaMouse" hidden></div>
+  <footer id="ferramentas"><div id="opcoes" hidden></div><nav id="barra"></nav></footer>
+</div>
+<div id="menu">
+  <div class="cartao">
+    <h1>Vale das Águas</h1>
+    <p class="sub">Barre o rio, gere energia e veja as cidades crescerem.</p>
+    <button id="mn-cont" class="forte" hidden>Continuar</button>
+    <button id="mn-novo">Novo vale</button>
+    <div class="linha"><label for="mn-q">Qualidade</label><select id="mn-q"><option value="alta">Alta</option><option value="media">Média</option><option value="baixa">Baixa</option></select></div>
+    <div class="linha"><label for="mn-v">Volume</label><input id="mn-v" type="range" min="0" max="1" step="0.05"></div>
+    <details><summary>Como jogar</summary>
+      <ul>
+        <li><b>Câmera:</b> arraste para mover, botão direito para girar, roda para aproximar. No celular, dois dedos giram e aproximam. Teclas WASD e Q/E também.</li>
+        <li><b>Potência</b> = queda × vazão. Barragem alta dá queda; reservatório cheio garante vazão na seca.</li>
+        <li><b>Terra</b> é barata, mas se a água passar por cima ela se rompe. Faça vertedouro antes do verão.</li>
+        <li><b>Verão enche, inverno seca.</b> O rio cai a um quinto entre janeiro e agosto.</li>
+        <li><b>Teclas:</b> 1 a 8 ferramentas, espaço pausa, Enter constrói, Esc cancela.</li>
+      </ul></details>
+  </div>
+</div>
+<div id="carga">Esculpindo o vale…</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
